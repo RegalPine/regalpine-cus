@@ -130,49 +130,57 @@ export function makeTheme(
       });
     }) ?? preferred) as keyof typeof scale;
   };
+  // 主操作按钮取比标度更深一档作为基准（light 700 / dark 400），secondary/accent
+  // 仍锚定 600/300——保证实心 primary 按钮在白字下留足 AA 余量（Reference §16/§22，
+  // golden theme-2457c5: action.primary=primary.700、action.secondary=secondary.600）；
+  // 高对比再压深一档（800/300），维持 high.l < normal.l 明度排序。
   const actionStep = chooseStep(
     palette.primary,
-    dark ? (high ? 300 : 400) : high ? 800 : 500,
+    dark ? (high ? 300 : 400) : high ? 800 : 700,
   );
   const secondaryStep = chooseStep(palette.secondary, dark ? 300 : 600);
   const accentStep = chooseStep(palette.accent, dark ? 300 : 600);
   const actionSource = palette.primary[actionStep];
   const secondarySource = palette.secondary[secondaryStep];
   const accentSource = palette.accent[accentStep];
+  // 状态派生参数必须与 provenance.parameters（L295-304）及 chooseStep 的对比度
+  // 校验（L116-120）保持一致：hover ΔL=0.04/C×0.98，active ΔL=0.08/C×0.95。
+  // 此前生成用 0.03/0.05、0.99/0.97，与记录参数不符，导致 okvalidation 依
+  // provenance 复算 state.parent 时坐标不一致而误报 FAIL（CUS-05-02 / TCK v2）。
   primitive["state.hover"] = transformOklchState(colorDesign(actionSource), {
-    deltaL: dark ? 0.03 : -0.03,
-    chromaScale: 0.99,
+    deltaL: dark ? 0.04 : -0.04,
+    chromaScale: 0.98,
   });
   primitive["state.active"] = transformOklchState(colorDesign(actionSource), {
-    deltaL: dark ? 0.05 : -0.05,
-    chromaScale: 0.97,
+    deltaL: dark ? 0.08 : -0.08,
+    chromaScale: 0.95,
   });
   primitive["state.secondary.hover"] = transformOklchState(
     colorDesign(secondarySource),
     {
-      deltaL: dark ? 0.03 : -0.03,
-      chromaScale: 0.99,
+      deltaL: dark ? 0.04 : -0.04,
+      chromaScale: 0.98,
     },
   );
   primitive["state.secondary.active"] = transformOklchState(
     colorDesign(secondarySource),
     {
-      deltaL: dark ? 0.05 : -0.05,
-      chromaScale: 0.97,
+      deltaL: dark ? 0.08 : -0.08,
+      chromaScale: 0.95,
     },
   );
-  // V1.5 §24：Link 状态色基于 text.link 源阶派生（deltaL 朝远离背景方向，
-  // 保证对比度只增不减）。
-  const linkSource = palette.primary[dark ? 300 : 500];
+  // V1.5 §24：Link 状态色基于 text.link 源阶派生（与 text.link 引用阶一致：
+  // light primary.700 / dark primary.300，deltaL 朝远离背景方向，保证对比度只增不减）。
+  const linkSource = palette.primary[dark ? 300 : 700];
   primitive["state.link.hover"] = transformOklchState(colorDesign(linkSource), {
-    deltaL: dark ? 0.03 : -0.03,
-    chromaScale: 0.99,
+    deltaL: dark ? 0.04 : -0.04,
+    chromaScale: 0.98,
   });
   primitive["state.link.active"] = transformOklchState(
     colorDesign(linkSource),
     {
-      deltaL: dark ? 0.05 : -0.05,
-      chromaScale: 0.97,
+      deltaL: dark ? 0.08 : -0.08,
+      chromaScale: 0.95,
     },
   );
   const feedback = palette.semantic;
@@ -201,7 +209,7 @@ export function makeTheme(
     "text.muted": dark ? "neutral.400" : "neutral.600",
     "text.disabled": dark ? "neutral.500" : "neutral.400",
     "text.inverse": dark ? "neutral.950" : "neutral.0",
-    "text.link": dark ? "primary.300" : "primary.500",
+    "text.link": dark ? "primary.300" : "primary.700",
     // V1.5 §24：Link 状态语义键（visited 用同家族更深/更浅阶，确保可区分；
     // disabled 与 text.disabled 同源 primitive——语义层不可间接引用）。
     "link.hover": "state.link.hover",

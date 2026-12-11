@@ -18,18 +18,24 @@ export * from "./rgb";
 export * from "./xyz";
 export * from "./lab";
 export * from "./lch";
-// CUS-UX-01 §32–§39：Color Explorer 域模型与事件契约。
+// CUS-UX-01 §32–§39：Color Explorer 域模型与事件契约（纯数据，无 DOM）。
 export * from "./explorer";
-// CUS-UX-02 §5–§8/§14/§18–§19/§45：Color Volume 采样、射线拾取与缓存。
+// CUS-UX-02 §5–§8/§14/§18–§19/§45：Color Volume 采样、射线拾取与缓存（纯数学）。
 export * from "./volume";
-// CUS-IMPLEMENTATION-04 §44/§66：Renderer / Picker / Camera 公开 API。
-export * from "./renderer";
+// CUS-IMPLEMENTATION-04 §28–§29/§36/§39–§40：Picker / Camera 契约（无 DOM）。
 export * from "./picker";
 export * from "./camera";
+// 注：Renderer（引用 HTMLCanvasElement）已迁至 @cus/studio（Phase 4.1 运行时中立）。
 // CUS-IMPLEMENTATION-01 §9：规范适配层。
 export * from "./spec-adapters";
 // 语义色相约束工具（支持跨 0° 环形区间）。
 export * from "./hue-constraints";
+// CUS-08-02 §11 / CUS-04-01 §15：执行契约（预算/取消/进度/确定性）。@experimental
+export * from "./execution";
+// CUS-04-04 §17.3：版本化缓存键 + LRU（禁止裸 RGB 键）。@experimental
+export * from "./cache-key";
+// CUS-04-04 §17/§18：增量失效传播（ChangeSet/InvalidationScope，≠ 感知脏色区）。@experimental
+export * from "./dependency-graph";
 
 export const STEPS = [
   50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950,

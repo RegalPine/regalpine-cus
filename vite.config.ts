@@ -1,7 +1,31 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vitest/config";
+
+// Phase 6.2：@cus/* 别名由 packages/ 自动派生，避免新增包时手工漏配导致解析失败。
+// 每个包入口优先 src/index.tsx，回退 src/index.ts。
+const cusAlias = (): Record<string, string> => {
+  const packagesRoot = new URL("./packages/", import.meta.url);
+  const alias: Record<string, string> = {};
+  for (const dir of readdirSync(fileURLToPath(packagesRoot))) {
+    const pkgJsonPath = new URL(`./${dir}/package.json`, packagesRoot);
+    if (!existsSync(fileURLToPath(pkgJsonPath))) continue;
+    let name: string;
+    try {
+      name = JSON.parse(readFileSync(fileURLToPath(pkgJsonPath), "utf8")).name;
+    } catch {
+      continue;
+    }
+    if (typeof name !== "string" || !name.startsWith("@cus/")) continue;
+    const tsx = new URL(`./${dir}/src/index.tsx`, packagesRoot);
+    const ts = new URL(`./${dir}/src/index.ts`, packagesRoot);
+    const entry = existsSync(fileURLToPath(tsx)) ? tsx : ts;
+    if (existsSync(fileURLToPath(entry))) alias[name] = fileURLToPath(entry);
+  }
+  return alias;
+};
 
 export default defineConfig({
   base: "/cus/",
@@ -9,21 +33,7 @@ export default defineConfig({
   // @ts-ignore — @tailwindcss/vite ships its own Vite plugin types that conflict with vite@7
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: {
-      ...Object.fromEntries(
-        ["core", "color", "palette", "theme", "validation", "export", "semantic"].map(
-          (name) => [
-            `@cus/${name}`,
-            fileURLToPath(
-              new URL(`./packages/${name}/src/index.ts`, import.meta.url),
-            ),
-          ],
-        ),
-      ),
-      "@cus/ui": fileURLToPath(
-        new URL("./packages/ui/src/index.tsx", import.meta.url),
-      ),
-    },
+    alias: cusAlias(),
   },
   build: { outDir: "../../dist", emptyOutDir: true },
   server: { port: 5173, strictPort: true },

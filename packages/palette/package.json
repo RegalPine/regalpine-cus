@@ -4,10 +4,19 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./tonal": "./src/tonal/model.ts",
+    "./relationships": "./src/relationships/model.ts",
+    "./style": "./src/style/model.ts",
+    "./package.json": "./package.json"
   },
   "dependencies": {
     "@cus/core": "workspace:*",
     "@cus/color": "workspace:*"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean"
   }
 }

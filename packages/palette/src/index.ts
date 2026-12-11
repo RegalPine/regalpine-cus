@@ -37,6 +37,18 @@ export * from "./okquality";
 export * from "./profiles";
 // 增强语义色选择器（硬约束过滤 + 软偏好评分 + 诊断信息）。
 export * from "./semantic-selector";
+// CUS-02-01 色调层次领域模型（@experimental）。
+export * from "./tonal/model";
+// CUS-03-01 色彩关系领域模型（@experimental）。
+export * from "./relationships/model";
+// CUS-03-04 设计风格画像领域模型（@experimental）。
+export * from "./style/model";
+// CUS-04-04 §17.3 感知优化引擎（生成/分析/优化/评价分离，@experimental）。
+export * from "./algorithms/optimization/model";
+// CUS-02-02/03/04 色调分析引擎：跨度/分布/比例（@experimental）。
+export * from "./algorithms/analysis/model";
+// CUS-04-03/05 确定性候选生成引擎（seed 可复现，@experimental）。
+export * from "./algorithms/generation/model";
 
 export const PRIMARY_LIGHTNESS = [
   96, 92, 86, 78, 68, 56, 47, 38, 30, 22, 15,
@@ -46,8 +58,9 @@ export const NEUTRAL_LIGHTNESS = [
   100, 95, 90, 83, 74, 62, 51, 41, 32, 23, 15, 9, 5,
 ] as const;
 // Bootstrap-inspired 饱和度纪律：中段峰值，向两端平滑收敛。
+// 600 档取 0.95（较 base 收敛一档），满足 TCK-07 feedback scale[600]=base×0.95 彩度契约。
 export const CHROMA_CURVE = [
-  0.08, 0.18, 0.36, 0.58, 0.82, 1, 0.92, 0.78, 0.58, 0.38, 0.22,
+  0.08, 0.18, 0.36, 0.58, 0.82, 1, 0.95, 0.78, 0.58, 0.38, 0.22,
 ] as const;
 // V1.3 §46：chroma 偏好以确定性缩放作用于家族色度。
 export const CHROMA_SCALES = { muted: 0.8, balanced: 1, vivid: 1.15 } as const;

@@ -4,6 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./execution": "./src/execution.ts",
+    "./dependency-graph": "./src/dependency-graph.ts",
+    "./cache-key": "./src/cache-key.ts",
+    "./spec-adapters": "./src/spec-adapters.ts",
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean"
   }
 }

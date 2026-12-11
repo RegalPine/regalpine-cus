@@ -6,14 +6,17 @@ import type {
   GeneratedTheme,
   OKLCH,
   Oklab,
+  RGBSpace,
+  ThemeMode,
+} from "@cus/core";
+import type {
   PalettePreview,
   ProjectionMode,
-  RGBSpace,
   SliceDefinition,
-  ThemeMode,
   ViewMode,
+  ColorAnchor,
 } from "@cus/core";
-import type { ColorAnchor } from "@cus/core";
+import { STEPS } from "@cus/core";
 import {
   createColorExplorer,
   createColorAnchor,
@@ -21,7 +24,6 @@ import {
   volumePointAt,
   volumePointCount,
   VolumeCache,
-  STEPS,
   type VolumeSamplerDeps,
 } from "@cus/core";
 import {
@@ -64,6 +66,20 @@ import {
 import { useT } from "../i18n";
 
 type Point = [number, number, number];
+
+// Phase 4.5 · CUS-UX-04：Volume 缓存提升为模块级共享，跨 ColorSpaceView 实例复用，
+// 避免每个面板实例各自采样（原 per-instance `useRef(new VolumeCache(8))`）。
+// rawCache 存采样后的 TypedArray 点云；derivedCache 存「按视角投影 + 逐点展开」后的
+// 渲染数据，命中即直接返回，跳过对 count 次 volumePointAt 的 JS 对象展开（零拷贝复用）。
+const sharedVolumeCache = new VolumeCache(16);
+type VolumeRenderPoint = {
+  pos: Point;
+  lab: Oklab;
+  displayColor: string;
+  gamut: "IN_GAMUT" | "NEAR_BOUNDARY" | "OUT_OF_GAMUT";
+  dirty: "CLEAR" | "WARNING" | "DIRTY";
+};
+const derivedVolumeCache = new Map<string, VolumeRenderPoint[]>();
 type Triangle = [Point, Point, Point];
 // UX-01 §8：Designer 提供的四个工作空间（复用 core ColorSpace 成员）。
 type WorkSpace = Extract<V2ColorSpace, "oklab" | "oklch" | "lab" | "lch">;
@@ -188,8 +204,9 @@ export function ColorSpaceView({
   >(null);
   const hoverLabelRef = useRef<HTMLSpanElement>(null);
   const commitMapRef = useRef(false);
-  // §45：Volume 数据缓存（space:gamut:resolution[:slice]）。
-  const volumeCacheRef = useRef(new VolumeCache(8));
+  // §45 / Phase 4.5：Volume 采样缓存改为模块级共享（sharedVolumeCache），
+  // 这里仅保留渐进细化的当前分辨率（32 → 64 → 96，空闲时逐级提升）。
+  const [volumeResolution, setVolumeResolution] = useState<32 | 48 | 64 | 96>(32);
   // ── 全屏模式 ──────────────────────────────────────────────────────────
   const panelRef = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -584,33 +601,71 @@ export function ColorSpaceView({
     }),
     [],
   );
+  // 采样依赖变化时清空共享缓存并推进代次，避免旧点云脏命中（Phase 4.5 正确性护栏）。
+  const samplerGenRef = useRef(0);
+  const prevDepsRef = useRef(volumeSamplerDeps);
+  if (prevDepsRef.current !== volumeSamplerDeps) {
+    prevDepsRef.current = volumeSamplerDeps;
+    samplerGenRef.current += 1;
+    derivedVolumeCache.clear();
+    sharedVolumeCache.clear();
+  }
+  const samplerGen = samplerGenRef.current;
+
+  // 渐进细化：开启 Volume 后，空闲时逐级提升采样密度（32 → 64 → 96）。
+  // 每级都命中 sharedVolumeCache/derivedVolumeCache，避免重复采样；组件卸载或
+  // 关闭图层时取消待执行的空闲任务（cleanup），杜绝残留定时器/回调。
+  useEffect(() => {
+    if (!showVolume) return;
+    setVolumeResolution(32);
+    const tiers: (32 | 48 | 64 | 96)[] = [64, 96];
+    let cancelled = false;
+    let idx = 0;
+    let handle: number | ReturnType<typeof setTimeout> | null = null;
+    const ric =
+      typeof requestIdleCallback === "function"
+        ? requestIdleCallback
+        : (cb: IdleRequestCallback) =>
+            setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 16 } as IdleDeadline), 200);
+    const cic =
+      typeof cancelIdleCallback === "function"
+        ? cancelIdleCallback
+        : (h: number) => clearTimeout(h as unknown as ReturnType<typeof setTimeout>);
+    const step: IdleRequestCallback = () => {
+      if (cancelled || idx >= tiers.length) return;
+      setVolumeResolution(tiers[idx++]);
+      handle = ric(step, { timeout: 800 });
+    };
+    handle = ric(step, { timeout: 800 });
+    return () => {
+      cancelled = true;
+      if (handle != null) cic(handle as unknown as number);
+    };
+  }, [showVolume, samplerGen]);
+
   const volumePointsData = useMemo(() => {
     if (!showVolume) return undefined;
-    // CUS-IMPLEMENTATION-04 §11：分辨率对齐——默认 32（开发环境），可配置 32/48/64/96。
-    const resolution: 32 | 48 | 64 | 96 = 32;
+    const resolution = volumeResolution;
+    // 派生结果命中 → 直接返回，跳过 count 次 volumePointAt 的逐点 JS 对象展开。
+    const derivedKey = `${samplerGen}:${model}:${resolution}`;
+    const cachedDerived = derivedVolumeCache.get(derivedKey);
+    if (cachedDerived) return cachedDerived;
     const key = {
       space: "OKLAB" as const,
       gamut: ["srgb", "display-p3"] as ("srgb" | "display-p3")[],
       resolution,
     };
-    const cache = volumeCacheRef.current;
-    let points = cache.get(key);
+    let points = sharedVolumeCache.get(key);
     if (!points) {
       points = sampleColorVolume(volumeSamplerDeps, {
         resolution,
         adaptive: true,
         refinementLevels: 1,
       });
-      cache.set(key, points);
+      sharedVolumeCache.set(key, points);
     }
     // CUS-IMPLEMENTATION-04 §9：从 ColorVolumeData TypedArray 转为渲染数据。
-    const renderData: {
-      pos: Point;
-      lab: Oklab;
-      displayColor: string;
-      gamut: "IN_GAMUT" | "NEAR_BOUNDARY" | "OUT_OF_GAMUT";
-      dirty: "CLEAR" | "WARNING" | "DIRTY";
-    }[] = [];
+    const renderData: VolumeRenderPoint[] = [];
     const count = volumePointCount(points);
     for (let i = 0; i < count; i++) {
       const p = volumePointAt(points, i);
@@ -625,9 +680,9 @@ export function ColorSpaceView({
         dirty: p.dirtyZone,
       });
     }
+    derivedVolumeCache.set(derivedKey, renderData);
     return renderData;
-    // volumeCacheKey 仅用于调试可见性；实际缓存由 VolumeCache 管理。
-  }, [showVolume, volumeSamplerDeps, model]);
+  }, [showVolume, volumeSamplerDeps, model, volumeResolution, samplerGen]);
   // ── §5：WebGL 3D 渲染数据 ────────────────────────────────────────────────
   const webglData = useMemo(
     () => ({

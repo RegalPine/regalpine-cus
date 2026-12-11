@@ -41,6 +41,9 @@ importers:
 
   apps/designer:
     dependencies:
+      '@cus/application':
+        specifier: workspace:*
+        version: link:../../packages/application
       '@cus/color':
         specifier: workspace:*
         version: link:../../packages/color
@@ -56,6 +59,9 @@ importers:
       '@cus/theme':
         specifier: workspace:*
         version: link:../../packages/theme
+      '@cus/theme-schema':
+        specifier: workspace:*
+        version: link:../../packages/theme-schema
       '@cus/validation':
         specifier: workspace:*
         version: link:../../packages/validation
@@ -136,6 +142,27 @@ importers:
         specifier: ^0.186.0
         version: 0.186.0
 
+  packages/application:
+    dependencies:
+      '@cus/color':
+        specifier: workspace:*
+        version: link:../color
+      '@cus/core':
+        specifier: workspace:*
+        version: link:../core
+      '@cus/export':
+        specifier: workspace:*
+        version: link:../export
+      '@cus/theme':
+        specifier: workspace:*
+        version: link:../theme
+      '@cus/theme-schema':
+        specifier: workspace:*
+        version: link:../theme-schema
+      '@cus/validation':
+        specifier: workspace:*
+        version: link:../validation
+
   packages/color:
     dependencies:
       '@cus/core':
@@ -195,7 +222,11 @@ importers:
         specifier: workspace:*
         version: link:../semantic
 
-  packages/studio: {}
+  packages/studio:
+    dependencies:
+      '@cus/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/theme:
     dependencies:
@@ -217,9 +248,9 @@ importers:
 
   packages/theme-schema:
     dependencies:
-      '@cus/validation':
+      '@cus/core':
         specifier: workspace:*
-        version: link:../validation
+        version: link:../core
 
   packages/ui:
     dependencies:

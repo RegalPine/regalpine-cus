@@ -138,3 +138,59 @@ export function createColorConverter(): ColorConverterFacade {
     fromOklch,
   };
 }
+
+// ─── 版本化记忆化转换（Phase 3.3：转换结果 LRU；clone-on-hit 防别名污染）────────
+
+/**
+ * 转换算法版本：数学定义变更时递增，作为缓存键的算法维度（CUS-04-04 §17.3）。
+ */
+export const COLOR_CONVERTER_VERSION = "1.0.0";
+
+function rgbKey(prefix: string, color: Color | OklchColor): string {
+  if ("space" in color) return `${prefix}|${color.space}|${color.coordinates.join(",")}`;
+  return `${prefix}|oklch|${color.l},${color.c},${color.h ?? 0}`;
+}
+
+/**
+ * 创建带 LRU 记忆化的转换器。纯数学转换 → 相同输入恒等输出；
+ * 命中时返回结构化克隆，避免调用方修改结果污染缓存（别名安全）。
+ * 不改变默认 createColorConverter 的行为，属 opt-in 加速（无基线不强启）。
+ */
+export function createMemoizedColorConverter(
+  capacity = 512,
+  version = COLOR_CONVERTER_VERSION,
+): ColorConverterFacade {
+  const base = createColorConverter();
+  const cache = new Map<string, unknown>();
+  const touch = <T>(key: string, compute: () => T): T => {
+    if (cache.has(key)) {
+      const hit = cache.get(key) as T;
+      cache.delete(key);
+      cache.set(key, hit);
+      return structuredClone(hit);
+    }
+    const value = compute();
+    cache.set(key, value);
+    if (cache.size > capacity) {
+      const oldest = cache.keys().next().value as string;
+      cache.delete(oldest);
+    }
+    return structuredClone(value);
+  };
+  const memo =
+    (prefix: string, fn: (c: Color) => unknown) =>
+    (c: Color) =>
+      touch(`v:${version}|${prefix}|${rgbKey("c", c)}`, () => fn(c));
+  return {
+    toXYZ: memo("xyz", base.toXYZ) as ColorConverterFacade["toXYZ"],
+    toLab: memo("lab", base.toLab) as ColorConverterFacade["toLab"],
+    toLch: memo("lch", base.toLch) as ColorConverterFacade["toLch"],
+    toOklab: memo("oklab", base.toOklab) as ColorConverterFacade["toOklab"],
+    toOklch: memo("oklch", base.toOklch) as ColorConverterFacade["toOklch"],
+    fromOklch: (color, target) =>
+      touch(
+        `v:${version}|from|${target}|${color.l},${color.c},${color.h ?? 0}`,
+        () => base.fromOklch(color, target),
+      ),
+  };
+}

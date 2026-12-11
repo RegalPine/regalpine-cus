@@ -8,10 +8,11 @@
  * 使用 React Three Fiber 声明式 API，提供更好的 React 集成和可维护性。
  */
 import { useRef, useMemo, useEffect } from "react";
-import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls, Html, Line } from "@react-three/drei";
 import * as THREE from "three";
-import type { OKLCH, RGBSpace, V2Color, Oklab, SliceDefinition } from "@cus/core";
+import type { OKLCH, RGBSpace, V2Color, Oklab } from "@cus/core";
+import type { SliceDefinition } from "@cus/core";
 import {
   rayVolumeIntersect,
   raySliceIntersect,
@@ -118,6 +119,9 @@ export function ColorSpace3D(props: ColorSpace3DProps) {
           far: 100,
         }}
         gl={{ antialias: true, alpha: true }}
+        // Phase 4.5 · CUS-07-04 §19.1：按需渲染（无交互不空转 GPU）+ dpr 上限防高分屏过载。
+        frameloop="demand"
+        dpr={[1, 2]}
         style={{ background: "#13151a" }}
         onCreated={({ gl }) => {
           gl.localClippingEnabled = true;
@@ -154,14 +158,17 @@ function SceneContent({
   target,
 }: ColorSpace3DProps & { target: [number, number, number] }) {
   const controlsRef = useRef<any>(null);
+  // Phase 4.5：demand 模式下无连续帧，交互/程序化视角变化须显式请求重绘。
+  const invalidate = useThree((s) => s.invalidate);
 
   // 更新 OrbitControls target
   useEffect(() => {
     if (controlsRef.current) {
       controlsRef.current.target.set(target[0], target[1], target[2]);
       controlsRef.current.update();
+      invalidate();
     }
-  }, [target]);
+  }, [target, invalidate]);
 
   // 点击处理
   const handleClick = (event: ThreeEvent<PointerEvent>) => {
@@ -190,8 +197,10 @@ function SceneContent({
     <>
       <OrbitControls
         ref={controlsRef}
-        enableDamping
-        dampingFactor={0.1}
+        // Phase 4.5：demand 模式无连续帧，阻尼缓动依赖逐帧 update 与之冲突，故关闭；
+        // 交互变化通过 onChange→invalidate 请求单帧重绘。
+        enableDamping={false}
+        onChange={() => invalidate()}
         minDistance={0.5}
         maxDistance={5}
         makeDefault
@@ -590,6 +599,16 @@ function VolumePoints({ points }: { points: NonNullable<ColorSpace3DProps["volum
  */
 function SlicePlane({ slice }: { slice: SliceDefinition }) {
   const mesh = useMemo(() => buildSlicePlaneMesh(slice), [slice]);
+  // Phase 4.5：<primitive> 手动创建的 GPU 资源 R3F 不会自动释放；
+  // slice 变化或组件卸载时显式 dispose，防止切片网格泄漏（验收：卸载后 GPU 资源归零）。
+  useEffect(
+    () => () => {
+      mesh?.geometry?.dispose();
+      const mats = Array.isArray(mesh?.material) ? mesh?.material : [mesh?.material];
+      for (const m of mats) m?.dispose?.();
+    },
+    [mesh],
+  );
   if (!mesh) return null;
 
   return <primitive object={mesh} />;
@@ -599,20 +618,12 @@ function SlicePlane({ slice }: { slice: SliceDefinition }) {
  * 候选标记组件
  */
 function CandidateMarker({ position, color }: { position: Point3; color: string }) {
-  const torusRef = useRef<THREE.Mesh>(null);
-
-  // 动画效果
-  useFrame((state) => {
-    if (torusRef.current) {
-      torusRef.current.rotation.x = state.clock.elapsedTime * 0.5;
-      torusRef.current.rotation.y = state.clock.elapsedTime * 0.3;
-    }
-  });
-
+  // Phase 4.5：移除逐帧 useFrame 自转（在 frameloop="demand" 下无连续帧驱动，
+  // 且持续动画正是需要消除的常驻渲染）。改为固定倾斜角呈现静态高亮环。
   return (
     <group position={position}>
       {/* 虚线环 */}
-      <mesh ref={torusRef}>
+      <mesh rotation={[0.6, 0.4, 0]}>
         <torusGeometry args={[0.035, 0.003, 8, 32]} />
         <meshBasicMaterial color={0x202631} transparent opacity={0.8} />
       </mesh>

@@ -30,17 +30,16 @@ function selectOutputs(value: unknown, p3: boolean): unknown {
 }
 
 /**
- * 清理 V2Color 内部计算字段，仅保留用户面向的色彩数据。
- * 导出 JSON/TS 不需要暴露引擎内部的坐标变换、色域映射策略等元数据。
+ * 清理 V2Color 的重型计算字段（provenance/design/target/mapped/…），
+ * 但保留 TCK-09 契约要求的双色域 `outputs` 与色域压缩 `strategy`：
+ * 导出 JSON 需能观测 outputs.{srgb,displayP3}（按输出选择裁剪）与 strategy 摘要。
  */
 function cleanColorForExport(c: Record<string, unknown>): Record<string, unknown> {
   const {
     context: _ctx,
-    strategy: _st,
     calculation: _calc,
     provenance: _prov,
     design: _des,
-    outputs: _out,
     target: _tgt,
     mapped: _map,
     chromaReduction: _cr,
@@ -138,8 +137,9 @@ export function exportCSS(
   const naming = options.namingConvention ?? "kebab-case";
   const output = selectedOutput(result, options);
 
-  // sRGB body: 仅在 output.srgb 为 true 时生成
-  const body = output.srgb
+  // sRGB/hex 基础块：srgb 输出为真值，或 display-p3-only 时作为通用回退基座
+  // （renderColor(_, "srgb") 即 hex）。srgb 唯一输出与双输出、p3-only 皆需要它。
+  const body = output.srgb || output.displayP3
     ? modes
         .map((mode, i) => {
           const selectors = `${i === 0 ? ":root,\n" : ""}[data-theme="${mode}"]`;
@@ -180,8 +180,8 @@ export function exportCSS(
     return `${comment}\n${body}\n\n@supports (color: color(display-p3 1 0 0)) {\n  @media (color-gamut: p3) {\n${p3}\n  }\n}\n`;
   }
   if (output.displayP3 && !output.srgb) {
-    // P3 唯一输出: 直接作为基础，无需 @supports
-    return `${comment}\n${p3}\n`;
+    // P3 唯一输出：hex 作通用基座，display-p3 走 @supports 渐进增强（CUS-08 §导出）。
+    return `${comment}\n${body}\n\n@supports (color: color(display-p3 1 0 0)) {\n  @media (color-gamut: p3) {\n${p3}\n  }\n}\n`;
   }
   // sRGB 唯一输出
   return `${comment}\n${body}\n`;

@@ -14,11 +14,15 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:phase1": "vitest run tests/color/conversion.test.ts tests/color/gamut.test.ts tests/color/reference.test.ts",
+    "test:baseline": "vitest run tests/baseline tests/golden tests/execution tests/tonal tests/relationships tests/style tests/incremental tests/evaluation tests/optimization tests/engines tests/application tests/worker tests/migration tests/bench tests/integration tests/determinism",
+    "bench": "vitest bench",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:setup": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium --no-shell",
     "test:visual": "playwright test --grep 视觉",
-    "test:visual:update": "playwright test --grep 视觉 --update-snapshots"
+    "test:visual:update": "playwright test --grep 视觉 --update-snapshots",
+    "build:packages": "tsc -b tsconfig.packages.json",
+    "build:packages:clean": "tsc -b tsconfig.packages.json --clean"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
