@@ -1,0 +1,23 @@
+{
+  "name": "@cus/application",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@cus/core": "workspace:*",
+    "@cus/color": "workspace:*",
+    "@cus/theme": "workspace:*",
+    "@cus/validation": "workspace:*",
+    "@cus/export": "workspace:*",
+    "@cus/theme-schema": "workspace:*"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean"
+  }
+}

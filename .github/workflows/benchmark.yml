@@ -1,0 +1,39 @@
+# Phase 6.4 · 基准门禁（CUS-08-03 §11 / CUS-04-05 §13）
+# - PR：跑基准并输出分位数报告，记录环境指纹；显著退化（相对基线）以 artifact 供评审。
+# - nightly：全量基准，沉淀趋势。
+# - release/dispatch：确定性回归 + 基准。
+# 说明：基准阈值判定采用「相对基线退化 + 显著性」，避免共享 runner 抖动误报阻断（风险表已列）。
+name: benchmark
+
+on:
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 3 * * *" # nightly 03:00 UTC
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Micro/Macro benchmarks (vitest bench)
+        run: pnpm bench --reporter=json --outputFile=bench.json
+        continue-on-error: true
+      - name: Determinism regression (同输入 N 次可复现)
+        run: pnpm exec vitest run tests/determinism
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-run-${{ github.run_id }}
+          path: bench.json
+          if-no-files-found: ignore

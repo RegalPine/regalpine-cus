@@ -1,0 +1,38 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/color"
+    },
+    {
+      "path": "packages/theme-schema"
+    },
+    {
+      "path": "packages/studio"
+    },
+    {
+      "path": "packages/palette"
+    },
+    {
+      "path": "packages/theme"
+    },
+    {
+      "path": "packages/semantic"
+    },
+    {
+      "path": "packages/validation"
+    },
+    {
+      "path": "packages/export"
+    },
+    {
+      "path": "packages/ui"
+    },
+    {
+      "path": "packages/application"
+    }
+  ]
+}
