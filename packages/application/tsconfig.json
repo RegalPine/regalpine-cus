@@ -15,6 +15,9 @@
       "path": "../color"
     },
     {
+      "path": "../palette"
+    },
+    {
       "path": "../theme"
     },
     {

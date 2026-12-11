@@ -153,6 +153,9 @@ importers:
       '@cus/export':
         specifier: workspace:*
         version: link:../export
+      '@cus/palette':
+        specifier: workspace:*
+        version: link:../palette
       '@cus/theme':
         specifier: workspace:*
         version: link:../theme
@@ -305,6 +308,9 @@ importers:
       '@cus/core':
         specifier: workspace:*
         version: link:../core
+      '@cus/palette':
+        specifier: workspace:*
+        version: link:../palette
       '@cus/theme':
         specifier: workspace:*
         version: link:../theme

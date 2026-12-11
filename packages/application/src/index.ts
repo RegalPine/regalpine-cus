@@ -10,6 +10,36 @@ export { generateTheme } from "./generate-theme";
 export { previewTheme } from "./preview-theme";
 export { evaluateTheme } from "./evaluate-theme";
 export { exportTheme } from "./export-theme";
+// CUS-07-02/03 · CUS-06-01：Studio 呈现层所需的分析/探索/画像/评价用例（Phase 2 领域模型出口）。
+export {
+  analyzeTonalProfile,
+  buildTonalHierarchy,
+  toTonalProfileDTO,
+  type TonalAnalysisEntry,
+  type TonalHierarchyEntry,
+  type TonalProfileView,
+} from "./analyze-tonal";
+export {
+  exploreRelationships,
+  neighborhood,
+  projectRelationshipScope,
+  toRelationshipGraphDTO,
+  type RelationshipExploreOptions,
+  type RelationshipExplorerView,
+  type RelationshipScope,
+} from "./explore-relationships";
+export {
+  STYLE_PROFILE_VERSION,
+  compareStyles,
+  deriveStyle,
+  toStyleFeatureDTO,
+  toStyleProfileDTO,
+  type StyleProfileView,
+} from "./derive-style";
+export {
+  compareQualityResults,
+  evaluateQuality,
+} from "./evaluate-quality";
 
 // 执行契约桥接类型（供调用方注入取消信号）。
 export type { Cancellation, UseCaseRunOptions } from "./use-case";
@@ -26,6 +56,11 @@ export type {
   ThemeModeDTO,
   TonalProfileDTO,
   RelationshipGraphDTO,
+  StyleProfileDTO,
+  StyleFeatureDTO,
+  StyleFeatureStatus,
+  StyleProfileComparisonDTO,
+  StyleProfileRole,
   SchemaMetadata,
 } from "@cus/theme-schema";
 export { cusErrorCode, isErr, isOk, ok, err } from "@cus/theme-schema";
@@ -41,3 +76,12 @@ export type {
   ValidationReport,
 } from "@cus/core";
 export type { ExportFormat, ExportOptions } from "@cus/export";
+// 质量评价结果类型（CUS-06-01 §11）：apps 侧经本入口取用，不直连 @cus/validation。
+export type {
+  QualityComparisonResult,
+  QualityDimension,
+  QualityEvaluationOptions,
+  QualityEvaluationResult,
+  QualityFinding,
+  QualityStatus,
+} from "@cus/validation";

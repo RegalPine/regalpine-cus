@@ -15,13 +15,25 @@ const CVD_KEYS: Record<CVDType, "header.cvdNormal" | "header.cvdProtanopia" | "h
 
 interface NavItem {
   path: string;
-  labelKey: "nav.scaleStudio" | "nav.gamutVolume" | "nav.contrastMatrix" | "nav.designTokens" | "nav.componentTestbed" | "nav.exportCenter";
+  labelKey:
+    | "nav.scaleStudio"
+    | "nav.gamutVolume"
+    | "nav.contrastMatrix"
+    | "nav.tonalStructure"
+    | "nav.relationships"
+    | "nav.styleProfile"
+    | "nav.designTokens"
+    | "nav.componentTestbed"
+    | "nav.exportCenter";
 }
 
 const NAV_ITEMS: NavItem[] = [
   { path: "/studio/scale", labelKey: "nav.scaleStudio" },
   { path: "/studio/gamut", labelKey: "nav.gamutVolume" },
   { path: "/studio/contrast", labelKey: "nav.contrastMatrix" },
+  { path: "/studio/tonal", labelKey: "nav.tonalStructure" },
+  { path: "/studio/relationships", labelKey: "nav.relationships" },
+  { path: "/studio/style", labelKey: "nav.styleProfile" },
   { path: "/studio/semantic", labelKey: "nav.designTokens" },
   { path: "/studio/testbed", labelKey: "nav.componentTestbed" },
   { path: "/studio/export", labelKey: "nav.exportCenter" },

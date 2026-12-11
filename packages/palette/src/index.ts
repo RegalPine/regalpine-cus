@@ -39,10 +39,16 @@ export * from "./profiles";
 export * from "./semantic-selector";
 // CUS-02-01 色调层次领域模型（@experimental）。
 export * from "./tonal/model";
+// CUS-02-01/07-02 §5：色阶 → TonalStructure 投影（Studio 分析对象入口）。
+export * from "./tonal/from-scale";
 // CUS-03-01 色彩关系领域模型（@experimental）。
 export * from "./relationships/model";
+// CUS-03-01/07-03 §5.2：Theme 令牌 → RelationshipGraph 推导。
+export * from "./relationships/from-theme";
 // CUS-03-04 设计风格画像领域模型（@experimental）。
 export * from "./style/model";
+// CUS-03-04/07-03 §7：真实色彩数据 → StyleProfile 派生。
+export * from "./style/derive";
 // CUS-04-04 §17.3 感知优化引擎（生成/分析/优化/评价分离，@experimental）。
 export * from "./algorithms/optimization/model";
 // CUS-02-02/03/04 色调分析引擎：跨度/分布/比例（@experimental）。

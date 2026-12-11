@@ -8,6 +8,9 @@ import GamutVolumeView from "./views/gamut-volume/GamutVolumeView";
 import HueWheelView from "./views/gamut-hue-wheel/HueWheelView";
 import LCCutView from "./views/gamut-lc-cut/LCCutView";
 import ContrastMatrixView from "./views/contrast-matrix/ContrastMatrixView";
+import TonalStructureView from "./views/tonal-structure/TonalStructureView";
+import RelationshipExplorerView from "./views/relationship-explorer/RelationshipExplorerView";
+import StyleProfileExplorerView from "./views/style-profile/StyleProfileExplorerView";
 import TestbedView from "./views/component-testbed/TestbedView";
 import SemanticSurfaceView from "./views/semantic-surface/SemanticSurfaceView";
 import ExportCenterView from "./views/export-center/ExportCenterView";
@@ -30,6 +33,9 @@ const router = createBrowserRouter(
         { path: "/studio/gamut/hue-wheel", element: <HueWheelView /> },
         { path: "/studio/gamut/lc-cut", element: <LCCutView /> },
         { path: "/studio/contrast", element: <ContrastMatrixView /> },
+        { path: "/studio/tonal", element: <TonalStructureView /> },
+        { path: "/studio/relationships", element: <RelationshipExplorerView /> },
+        { path: "/studio/style", element: <StyleProfileExplorerView /> },
         { path: "/studio/testbed", element: <TestbedView /> },
         { path: "/studio/semantic", element: <SemanticSurfaceView /> },
         { path: "/studio/export", element: <ExportCenterView /> },

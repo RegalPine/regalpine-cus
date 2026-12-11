@@ -124,11 +124,27 @@ export interface ConstraintEvaluationResult {
   affectedElements?: string[];
 }
 
-/** 置信度评估（CUS-06-01 §11：数据缺失不得当作缺陷，亦不得当作合格）。 */
+/**
+ * 置信度评估（CUS-06-01 §11：数据缺失不得当作缺陷，亦不得当作合格）。
+ * §10.2 的五项细分置信度为可选补充：`level`/`coverage` 是聚合摘要，
+ * 各分项计算方法由评价引擎给出（不得默认简单平均）。
+ */
 export interface ConfidenceAssessment {
   level: "high" | "medium" | "low";
   coverage: number;
   reasons?: string[];
+  /** 输入数据完备度（可测量指标 / 已注册指标）。 */
+  dataConfidence?: number;
+  /** 测量方法可靠度（是否使用已验证公式与精度）。 */
+  measurementConfidence?: number;
+  /** 评价上下文充分度（模式/用途是否齐备）。 */
+  contextConfidence?: number;
+  /** 模型适用度（指标模型对当前对象的适配评估）。 */
+  modelConfidence?: number;
+  /** 结论的证据覆盖率（带证据的 Finding / 全部 Finding）。 */
+  evidenceCoverage?: number;
+  /** 本项置信度对应的局限说明（§10.3 不确定性来源）。 */
+  limitations?: string[];
 }
 
 /** 溯源信息（Phase 3.4：结果可解释）。 */
@@ -196,16 +212,32 @@ export function toQualityFinding(
     status: result.status === "PASS" ? "confirmed" : "suspected",
     title: result.message,
     description: result.message,
-    evidence: result.metrics
-      ? [
-          {
-            id: `${result.id}:metrics`,
-            type: "measurement",
-            summary: "由 Validation 度量的对比度 / ΔE / ΔL 证据",
-            data: result.metrics as unknown as Record<string, number | string | boolean | null>,
-          },
-        ]
-      : [],
+    evidence: [
+      // 规则判定本身即为证据（CUS-06-01 §13：Finding 必须可回溯到约束评估环节），
+      // 即使该 ValidationResult 没有携带数值度量。
+      {
+        id: `${result.id}:rule`,
+        type: "constraint-check",
+        summary: `Validation 规则 ${result.code ?? result.id}（${result.category}）判定为 ${result.status}`,
+        data: {
+          category: result.category,
+          status: result.status,
+          ...(result.code ? { code: result.code } : {}),
+          ...(result.requiredConstraint ? { required: result.requiredConstraint } : {}),
+          ...(result.candidateResolution ? { candidate: result.candidateResolution } : {}),
+        },
+      },
+      ...(result.metrics
+        ? [
+            {
+              id: `${result.id}:metrics`,
+              type: "measurement" as const,
+              summary: "由 Validation 度量的对比度 / ΔE / ΔL 证据",
+              data: result.metrics as unknown as Record<string, number | string | boolean | null>,
+            },
+          ]
+        : []),
+    ],
     affectedElements: result.colorIds ?? [],
     ...(result.requiredConstraint
       ? {

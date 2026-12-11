@@ -28,6 +28,14 @@ export interface RelationshipEdge {
   readonly kind: RelationshipKind;
   readonly endpoints: readonly string[];
   readonly direction: RelationshipDirection;
+  /**
+   * 关系强度/评价值，含义随 kind 而定（harmony=色相跨度、contrast=对比度、
+   * distinction/semantic-alignment=ΔE00）。必须由领域计算写入，
+   * 不得凭空赋值为「主观重要程度」（CUS-07-03 §5.4）。
+   */
+  readonly value?: number;
+  /** 度量版本，供缓存键与可比性判定使用（CUS-04-04 §17.3）。 */
+  readonly metricVersion?: string;
 }
 
 /** 影响关系判定的上下文。 */

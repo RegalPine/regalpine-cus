@@ -9,6 +9,8 @@ export * from "./schema";
 export * from "./color-dto";
 export * from "./tonal-dto";
 export * from "./relationship-dto";
+// CUS-07-03 §16.2/§16.3：风格画像视图模型（Studio 呈现层契约）。
+export * from "./style-dto";
 export * from "./theme-dto";
 // CUS-08-04 §7–§8：迁移链与版本治理（Phase 5）。
 export * from "./migrations";

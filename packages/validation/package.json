@@ -10,6 +10,7 @@
   "dependencies": {
     "@cus/core": "workspace:*",
     "@cus/color": "workspace:*",
+    "@cus/palette": "workspace:*",
     "@cus/theme": "workspace:*"
   },
   "sideEffects": false,

@@ -41,6 +41,8 @@ export * from "./quality";
 export * from "./contrast-validator";
 // CUS-06-01 §11–§13：质量评价结果契约（Phase 3）。
 export * from "./evaluation";
+// CUS-06-01 §3/§8/§11：质量评价引擎（指标体系 / Profile / 多维度聚合 / 对比回归）。
+export * from "./evaluate";
 // CUS-06-03 Accessibility：CVD 色觉模拟（由 designer 沉淀，Phase 3）。
 export * from "./accessibility/cvd";
 // CUS-06-01/02/03：硬约束 / 软偏好 / 指标三分声明式规则引擎（Phase 3）。
