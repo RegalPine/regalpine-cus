@@ -1,0 +1,25 @@
+{
+  "name": "@cus/mcp-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CUS MCP Server —— 经 @cus/application 暴露设计器全部页面能力（stdio / JSON-RPC）。",
+  "bin": {
+    "cus-mcp-server": "./dist/server.js"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@cus/application": "workspace:*",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0"
+  }
+}
