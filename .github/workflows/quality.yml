@@ -26,7 +26,13 @@ jobs:
         run: pnpm typecheck
       - name: Independent package build (dist + d.ts, Phase 6.2)
         run: pnpm build:packages
-      - name: Baseline guards (api-snapshot / dep-boundary / golden / regression suite)
+      - name: MCP server bundle (esbuild, ADR-003)
+        run: pnpm build:mcp
+      - name: MCP stdio smoke (tools/list = 27 + clean stdout, AC-02/03)
+        run: pnpm smoke:mcp
+      - name: Baseline guards (dep-boundary / artifacts / application)
         run: pnpm test:baseline
       - name: Full unit suite
         run: pnpm test
+      - name: MCP regression gates (coverage matrix / schema contract / artifact equivalence / dep boundary)
+        run: pnpm test:mcp
