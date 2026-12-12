@@ -116,6 +116,16 @@ export function uniformOklabGrid(resolution: number): Oklab[] {
 }
 
 /**
+ * 协作式取消的统一抛出点。
+ *
+ * 调用方（`@cus/application` 的 `runGuarded`）在 `cancellation.aborted` 为真时
+ * 会把它归一为 `CUS.execution.cancelled`，因此引擎层只需中止，不需定义新错类型。
+ */
+function throwAbort(): never {
+  throw new Error("采样已取消（shouldAbort 命中）");
+}
+
+/**
  * UX-02 §8：Adaptive Sampling——在 Gamut / Dirty Zone 边界附近细化采样。
  *
  * 策略：对每个 uniform 点，若其 gamut 或 dirty 状态与任一 6-邻域不同，
@@ -126,6 +136,7 @@ export function refineBoundary(
   base: Oklab[],
   deps: VolumeSamplerDeps,
   levels = 1,
+  shouldAbort?: () => boolean,
 ): Oklab[] {
   if (levels <= 0) return [];
   const extra: Oklab[] = [];
@@ -148,7 +159,10 @@ export function refineBoundary(
     [0, 0, step.b],
     [0, 0, -step.b],
   ];
+  let visited = 0;
   for (const p of base) {
+    // 细化阶段同样要能被取消：每 256 点一次回调，避开逐点 getter 开销。
+    if (shouldAbort && (visited++ & 255) === 0 && shouldAbort()) throwAbort();
     const s = statusOf(p);
     for (const [dl, da, db] of neighbors) {
       const q: Oklab = { l: p.l + dl, a: p.a + da, b: p.b + db };
@@ -190,13 +204,17 @@ export function sampleColorVolume(
   const adaptive = config.adaptive ?? true;
   const levels = config.refinementLevels ?? 1;
   const base = uniformOklabGrid(resolution);
-  const all = adaptive ? [...base, ...refineBoundary(base, deps, levels)] : base;
+  const shouldAbort = config.shouldAbort;
+  const all = adaptive ? [...base, ...refineBoundary(base, deps, levels, shouldAbort)] : base;
   const n = all.length;
+  if (shouldAbort && shouldAbort()) throwAbort();
   const points = new Float32Array(n * 3);
   const colors = new Float32Array(n * 3);
   const gamut = new Uint8Array(n * 2);
   const dirtyZone = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
+    // 主循环是耗时主体（displayOf 带 64 次二分回算），故每 512 点检查一次取消。
+    if (shouldAbort && (i & 511) === 0 && shouldAbort()) throwAbort();
     const lab = all[i];
     const pi = i * 3;
     points[pi] = lab.a;
@@ -236,9 +254,11 @@ export function sampleSlice(
   deps: VolumeSamplerDeps,
   slice: SliceDefinition,
   resolution = 64,
+  shouldAbort?: () => boolean,
 ): SliceData {
   const n = Math.max(2, Math.floor(resolution));
   const total = n * n;
+  let aborted = false;
   const points = new Float32Array(total * 3);
   const colors = new Float32Array(total * 3);
   const gamut = new Uint8Array(total * 2);
@@ -248,6 +268,9 @@ export function sampleSlice(
   const [bMin, bMax] = OKLAB_BOUNDS.b;
   let idx = 0;
   for (let i = 0; i < n; i++) {
+    // 切片是 n² 循环，每行开头检查一次足够粒度。
+    if (shouldAbort && shouldAbort()) aborted = true;
+    if (aborted) break;
     for (let j = 0; j < n; j++) {
       const u = (i + 0.5) / n;
       const v = (j + 0.5) / n;
@@ -274,6 +297,8 @@ export function sampleSlice(
       idx++;
     }
   }
+  // 中止时不能返回只填了一部分的缓冲（调用方无法区分“采样为空”与“被取消”）。
+  if (aborted) throwAbort();
   return { axis: slice.axis, value: slice.value, points, colors, gamut, dirty };
 }
 /** CUS-IMPLEMENTATION-04 §23 别名。 */

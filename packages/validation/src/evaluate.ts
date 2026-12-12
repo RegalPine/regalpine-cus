@@ -968,6 +968,17 @@ function dedupeFindings(findings: QualityFinding[]): QualityFinding[] {
 }
 
 // ─── 对比评价与回归识别（§14）───────────────────────────────────────────────
+/** 两次评价对比的总体判定（§14.4）。 */
+export type QualityComparisonVerdict = "improved" | "regressed" | "neutral" | "incomparable";
+
+/** 判定全集（供边界层 schema 直接 import，不在消费侧重写字面量）。 */
+export const QUALITY_COMPARISON_VERDICTS = [
+  "improved",
+  "regressed",
+  "neutral",
+  "incomparable",
+] as const satisfies readonly QualityComparisonVerdict[];
+
 export interface QualityComparisonResult {
   comparable: boolean;
   reasons: string[];
@@ -983,7 +994,7 @@ export interface QualityComparisonResult {
   improvements: QualityDimension[];
   newFindings: string[];
   resolvedFindings: string[];
-  verdict: "improved" | "regressed" | "neutral" | "incomparable";
+  verdict: QualityComparisonVerdict;
 }
 
 /**

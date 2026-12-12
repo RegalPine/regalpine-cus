@@ -11,6 +11,7 @@
     "@cus/core": "workspace:*",
     "@cus/color": "workspace:*",
     "@cus/palette": "workspace:*",
+    "@cus/semantic": "workspace:*",
     "@cus/theme": "workspace:*",
     "@cus/validation": "workspace:*",
     "@cus/export": "workspace:*",

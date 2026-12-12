@@ -15,7 +15,11 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "baseUrl": ".",
-    "paths": { "@cus/*": ["packages/*/src/index.ts"] },
+    "paths": {
+      "@cus/palette/presets": ["packages/palette/src/presets/traditional.ts"],
+      "@cus/export/cicd": ["packages/export/src/cicd.ts"],
+      "@cus/*": ["packages/*/src/index.ts"]
+    },
     "types": ["node", "vite/client"]
   },
   "include": ["apps", "packages", "tests", "*.ts"],

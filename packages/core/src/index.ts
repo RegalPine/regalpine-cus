@@ -87,6 +87,18 @@ export type ChromaPreference = "muted" | "balanced" | "vivid";
 export type ContrastPreference = "normal" | "high";
 export type NeutralPreference = "brand-tinted" | "pure";
 export type SemanticPreference = "harmonious" | "distinct";
+
+// 运行时枚举取值：外部面（MCP tool schema / 表单）据此构造校验，禁止另抄一份字面量。
+/** 主题模式取值。 */
+export const THEME_MODES = ["light", "dark"] as const satisfies readonly ThemeMode[];
+/** 彩度偏好取值。 */
+export const CHROMA_PREFERENCES = ["muted", "balanced", "vivid"] as const satisfies readonly ChromaPreference[];
+/** 对比度偏好取值。 */
+export const CONTRAST_PREFERENCES = ["normal", "high"] as const satisfies readonly ContrastPreference[];
+/** 中性色偏好取值。 */
+export const NEUTRAL_PREFERENCES = ["brand-tinted", "pure"] as const satisfies readonly NeutralPreference[];
+/** 语义色偏好取值。 */
+export const SEMANTIC_PREFERENCES = ["harmonious", "distinct"] as const satisfies readonly SemanticPreference[];
 export interface ThemeOptions {
   chroma?: ChromaPreference;
   contrast?: ContrastPreference;
@@ -229,6 +241,9 @@ export interface V2TrajectoryProfile {
 export interface V2SemanticProfile {
   strategy: "harmonious" | "distinct";
 }
+/** 语义策略取值（枚举单一来源，调用侧不得重写字符串字面量）。 */
+export const SEMANTIC_PROFILE_STRATEGIES = ["harmonious", "distinct"] as const satisfies
+  readonly V2SemanticProfile["strategy"][];
 // CUS-THEME-01 §53：Component Profile —— 控制组件 Token 装配范围。
 export interface ComponentProfile {
   /** 限定装配的组件前缀列表（如 ["button", "input"]）；缺省装配全部。 */
@@ -372,6 +387,8 @@ export interface StateTransform {
   chromaScale?: number;
 }
 export type ValidationStatus = "PASS" | "WARN" | "FAIL";
+/** 验证状态运行时取值（供外部面构造 schema，禁止另写字面量）。 */
+export const VALIDATION_STATUSES = ["PASS", "WARN", "FAIL"] as const satisfies readonly ValidationStatus[];
 export type ValidationCategory =
   | "Color"
   | "Gamut"

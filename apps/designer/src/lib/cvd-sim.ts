@@ -7,6 +7,10 @@ export {
   cvdFilterCSS,
   simulateCVDColor,
   matrixToFeColorMatrix,
+  CVD_TYPES,
+  CVD_SIMULATION_MODES,
+  LOWLIGHT_CSS_FILTER,
   type CVDType,
+  type CvdSimulationMode,
   type Matrix3x3,
 } from "@cus/validation";

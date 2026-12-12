@@ -23,6 +23,29 @@ export type QualityStatus =
   | "unacceptable"
   | "inconclusive";
 
+// 运行时枚举全集：供边界层（如 MCP tool schema）直接 import，避免在消费侧重写字面量。
+/** 八个一级评价维度全集。 */
+export const QUALITY_DIMENSIONS = [
+  "color-integrity",
+  "tonal-structure",
+  "color-relationships",
+  "visual-hierarchy",
+  "semantic-expression",
+  "brand-consistency",
+  "accessibility",
+  "contextual-fitness",
+] as const satisfies readonly QualityDimension[];
+
+/** 质量状态全集。 */
+export const QUALITY_STATUSES = [
+  "excellent",
+  "good",
+  "acceptable",
+  "needs-improvement",
+  "unacceptable",
+  "inconclusive",
+] as const satisfies readonly QualityStatus[];
+
 /** CUS-06-01 §11.1：评价目标类型。 */
 export type EvaluationTargetType =
   | "color"
@@ -159,11 +182,15 @@ export interface Provenance {
 }
 
 /** CUS-06-01 §12.1：Finding 模型。 */
+/** 发现严重度（外部面构造 schema 时取 `FINDING_SEVERITIES`）。 */
+export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info";
+/** 发现严重度运行时取值。 */
+export const FINDING_SEVERITIES = ["critical", "high", "medium", "low", "info"] as const satisfies readonly FindingSeverity[];
 export interface QualityFinding {
   id: string;
   dimension: QualityDimension;
   category: string;
-  severity: "critical" | "high" | "medium" | "low" | "info";
+  severity: FindingSeverity;
   status: "confirmed" | "suspected" | "inconclusive";
   title: string;
   description: string;

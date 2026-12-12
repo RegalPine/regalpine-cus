@@ -83,6 +83,8 @@ export function deltaE76(a: Lab, b: Lab): number {
 }
 // CIE94 图形艺术参数；第一个参数为参考色，该度量不对称。
 export type DeltaE94Application = "graphic-arts" | "textiles";
+/** ΔE94 补偿参数集合（枚举单一来源，供 schema / MCP 直接取用）。 */
+export const DELTA_E94_APPLICATIONS = ["graphic-arts", "textiles"] as const satisfies readonly DeltaE94Application[];
 export function deltaE94(
   a: Lab,
   b: Lab,

@@ -8,6 +8,7 @@
     "./tonal": "./src/tonal/model.ts",
     "./relationships": "./src/relationships/model.ts",
     "./style": "./src/style/model.ts",
+    "./presets": "./src/presets/traditional.ts",
     "./package.json": "./package.json"
   },
   "dependencies": {

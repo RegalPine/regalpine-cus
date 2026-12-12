@@ -31,6 +31,32 @@ export type StyleFeatureCategory =
   | "brand"
   | "context";
 
+// 运行时枚举全集：供边界层（如 MCP tool schema）直接 import，避免在消费侧重写
+// 字面量造成与契约漂移（CUS-08-02 §8.2 契约单一来源）。
+/** 画像角色全集（§7.4）。 */
+export const STYLE_PROFILE_ROLES = ["current", "target", "reference", "candidate"] as const satisfies readonly StyleProfileRole[];
+
+/** 特征可用状态全集（§16.3）。 */
+export const STYLE_FEATURE_STATUSES = [
+  "available",
+  "unknown",
+  "inconclusive",
+  "not-applicable",
+] as const satisfies readonly StyleFeatureStatus[];
+
+/** 特征分组全集（§7.2 九类）。 */
+export const STYLE_FEATURE_CATEGORIES = [
+  "hue",
+  "chroma",
+  "lightness",
+  "tonal",
+  "temperature",
+  "relationship",
+  "density",
+  "brand",
+  "context",
+] as const satisfies readonly StyleFeatureCategory[];
+
 /** 单条风格特征视图（CUS-07-03 §16.3）。 */
 export interface StyleFeatureDTO {
   id: string;

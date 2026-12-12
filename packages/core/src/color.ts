@@ -4,6 +4,8 @@ import type { LCh } from "./lch";
 import type { OKLCH, UIColor, ColorProvenance } from "./oklab";
 
 export type RGBSpace = "srgb" | "display-p3";
+/** RGBSpace 的取值集合（枚举单一来源，调用侧不得重写字面量）。 */
+export const RGB_SPACES = ["srgb", "display-p3"] as const satisfies readonly RGBSpace[];
 export type V2ColorSpace =
   | RGBSpace
   | "xyz-d65"

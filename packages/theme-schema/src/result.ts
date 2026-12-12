@@ -16,7 +16,9 @@ export type CusErrorDomain =
   | "validation"
   | "execution"
   | "export"
-  | "schema";
+  | "schema"
+  /** MCP 适配层自有错误（未知 themeId、响应超限、内部异常），不冒充任何领域域。 */
+  | "mcp";
 
 /** 严重级别。 */
 export type CusSeverity = "info" | "warning" | "error" | "fatal";

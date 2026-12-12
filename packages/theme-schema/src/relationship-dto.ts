@@ -13,6 +13,20 @@ export type RelationshipKind =
 /** 图边方向。 */
 export type RelationshipDirection = "directed" | "undirected";
 
+// 运行时枚举全集：供边界层（如 MCP tool schema）直接 import，避免在消费侧重写
+// 字面量造成与契约漂移（CUS-08-02 §8.2 契约单一来源）。
+/** 关系类型全集。 */
+export const RELATIONSHIP_KINDS = [
+  "harmony",
+  "contrast",
+  "distinction",
+  "brand-alignment",
+  "semantic-alignment",
+] as const satisfies readonly RelationshipKind[];
+
+/** 图边方向全集。 */
+export const RELATIONSHIP_DIRECTIONS = ["directed", "undirected"] as const satisfies readonly RelationshipDirection[];
+
 /** 关系节点：绑定一个颜色及其语义角色。 */
 export interface RelationshipNodeDTO {
   id: string;

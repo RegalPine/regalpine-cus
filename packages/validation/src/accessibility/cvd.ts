@@ -14,6 +14,9 @@
 
 export type CVDType = "normal" | "protanopia" | "deuteranopia" | "tritanopia" | "achromatopsia";
 
+/** CVD 类型运行时取值（供外部面构造 schema，禁止另写字面量）。 */
+export const CVD_TYPES = ["normal", "protanopia", "deuteranopia", "tritanopia", "achromatopsia"] as const satisfies readonly CVDType[];
+
 /** 3×3 矩阵，行优先排列。 */
 export type Matrix3x3 = [
   number, number, number,
@@ -96,6 +99,23 @@ export function cvdFilterCSS(type: CVDType, severity = 1): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg"><filter id="cvd"><feColorMatrix type="matrix" values="${values}" /></filter></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}#cvd")`;
 }
+
+/**
+ * `lowlight` 模式的 CSS 滤镜（源 `ContrastMatrixView` 内联常量）。
+ *
+ * 它不是标准色视障碍，无对应 Machado 矩阵，因此只能以 CSS 近似模拟低环环境；
+ * 调用方须标 `simulated: false` 以免被当成矩阵模拟结果引用。
+ */
+export const LOWLIGHT_CSS_FILTER = "brightness(0.6) contrast(1.3)";
+
+/** 页面 CVD 模拟器全量可选模式（5 个标准 CVD + lowlight）。 */
+export type CvdSimulationMode = CVDType | "lowlight";
+
+/** 枚举单一来源：designer 下拉与 MCP `cus_cvd_simulate` 共用。 */
+export const CVD_SIMULATION_MODES = [
+  ...CVD_TYPES,
+  "lowlight",
+] as const satisfies readonly CvdSimulationMode[];
 
 function srgbToLinear(c: number): number {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);

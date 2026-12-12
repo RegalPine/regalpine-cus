@@ -9,13 +9,14 @@ import JSZip from "jszip";
 import { saveAs } from "file-saver";
 import type { ThemeMode } from "@cus/core";
 import { exportTheme, type ExportFormat, type ExportOptions } from "@cus/export";
+import { generateCICDConfig } from "@cus/export/cicd";
 import { useBrandStore } from "../../stores/brand-store";
 import { useUIStore } from "../../stores/ui-store";
 import { useThemeEngine } from "../../hooks/useThemeEngine";
 import { usePersistence } from "../../hooks/usePersistence";
 import { useThemeExport } from "../../hooks/useThemeExport";
 import { useTokenList } from "../../hooks/useTokenList";
-import { isColorInGamut } from "../../lib/gamut-utils";
+import { measureGamutCoverage } from "../../lib/gamut-utils";
 import { packageVersion } from "../../data/monorepo-packages";
 import { MaterialIcon } from "../../shared/icons/MaterialIcon";
 import { useT } from "../../i18n";
@@ -76,24 +77,10 @@ export default function ExportCenterView() {
 
   // 色域覆盖：逐 Token 用真实 maxChroma 判定是否落在 sRGB / Display P3 内
   const allTokens = useTokenList(result, "all");
-  const gamutStats = useMemo(() => {
-    const total = allTokens.length;
-    if (total === 0) return { total: 0, inSrgb: 0, inP3: 0, srgbCoverage: 0, p3Coverage: 0, outOfSrgb: 0 };
-    let inSrgb = 0;
-    let inP3 = 0;
-    for (const tok of allTokens) {
-      if (isColorInGamut(tok.color, "srgb")) inSrgb++;
-      if (isColorInGamut(tok.color, "display-p3")) inP3++;
-    }
-    return {
-      total,
-      inSrgb,
-      inP3,
-      srgbCoverage: Math.round((inSrgb / total) * 100),
-      p3Coverage: Math.round((inP3 / total) * 100),
-      outOfSrgb: total - inSrgb,
-    };
-  }, [allTokens]);
+  const gamutStats = useMemo(
+    () => measureGamutCoverage(allTokens.map((tok) => tok.color)),
+    [allTokens],
+  );
 
   const p3Coverage = gamutStats.p3Coverage;
   const p3HuesCalibrated = useMemo(
@@ -200,88 +187,9 @@ export default function ExportCenterView() {
   }, [result, exportOptions, t]);
 
   const generateCICD = useCallback(async () => {
-    const zip = new JSZip();
-    
-    // 生成 GitHub Actions 工作流配置
-    const githubWorkflow = `name: Theme Token Pipeline
-
-on:
-  push:
-    branches: [main, develop]
-    paths:
-      - 'packages/theme/**'
-      - 'apps/designer/src/styles/**'
-  pull_request:
-    branches: [main]
-
-jobs:
-  validate-and-build:
-    runs-on: ubuntu-latest
-    
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-      
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      
-      - name: Typecheck
-        run: pnpm typecheck
-      
-      - name: Unit & Golden Tests
-        run: pnpm test
-      
-      - name: Build Packages
-        run: pnpm build:packages
-      
-      - name: Build Designer
-        run: pnpm build
-      
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: theme-tokens
-          path: |
-            dist/
-            packages/theme/
-          retention-days: 30
-`;
-    
-    // 生成 GitLab CI 配置
-    const gitlabCI = `stages:
-  - validate
-  - build
-
-validate-theme:
-  stage: validate
-  script:
-    - pnpm install --frozen-lockfile
-    - pnpm typecheck
-    - pnpm test
-  only:
-    changes:
-      - packages/theme/**/*
-
-build-tokens:
-  stage: build
-  script:
-    - pnpm build:packages
-    - pnpm build
-  artifacts:
-    paths:
-      - dist/
-    expire_in: 30 days
-`;
-    
-    // 主题快照：写入真实校验计数与导出参数，供 CI 断言比对
-    const snapshot = {
-      generated: new Date().toISOString(),
-      brand: result.brand.hex,
+    // 模板与快照结构已下沉到 @cus/export/cicd，页面与 MCP cus_ci_generate 同源。
+    const { files } = generateCICDConfig({
+      brandHex: result.brand.hex,
       exportOptions,
       validation: {
         status: result.validation.status,
@@ -289,13 +197,9 @@ build-tokens:
         gamut: result.validation.gamut,
       },
       gamutCoverage: gamutStats,
-    };
-    
-    zip.file(".github/workflows/tokens.yml", githubWorkflow);
-    zip.file(".gitlab-ci.yml", gitlabCI);
-    zip.file("theme-snapshot.json", JSON.stringify(snapshot, null, 2));
-    zip.file("README.md", `# CI/CD Configuration\n\nGenerated: ${new Date().toISOString()}\nBrand: ${result.brand.hex}\n\n## Files Included\n- \`.github/workflows/tokens.yml\`: GitHub Actions workflow\n- \`.gitlab-ci.yml\`: GitLab CI configuration\n- \`theme-snapshot.json\`: validation counts + export options for this theme\n\n## Pipeline Steps (real repo scripts)\n1. \`pnpm install --frozen-lockfile\`\n2. \`pnpm typecheck\`\n3. \`pnpm test\`\n4. \`pnpm build:packages\`\n5. \`pnpm build\`\n\n## Usage\n1. Copy workflow files to your repository\n2. Compare \`theme-snapshot.json\` against CI output to detect drift\n3. Push to trigger the automated pipeline\n`);
-    
+    });
+    const zip = new JSZip();
+    for (const file of files) zip.file(file.path, file.content);
     const blob = await zip.generateAsync({ type: "blob" });
     saveAs(blob, `cus-cicd-config-${result.brand.hex.replace("#", "")}.zip`);
     useUIStore.getState().setToast(t("exportCenter.cicdSuccess"));

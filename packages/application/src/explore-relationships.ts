@@ -24,6 +24,9 @@ import { runGuarded, type UseCaseRunOptions } from "./use-case";
 /** 展示范围（CUS-07-03 §5.6）。 */
 export type RelationshipScope = "global" | "local" | "focused";
 
+/** 视角全集（供边界层 schema 直接 import，不在消费侧重写字面量）。 */
+export const RELATIONSHIP_SCOPES = ["global", "local", "focused"] as const satisfies readonly RelationshipScope[];
+
 export interface RelationshipExploreOptions {
   mode?: ThemeMode;
   scope?: RelationshipScope;

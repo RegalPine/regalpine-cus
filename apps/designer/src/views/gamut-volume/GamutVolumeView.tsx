@@ -23,7 +23,13 @@ import { SectionHeading } from "../../shared/layout/SectionHeading";
 import { GamutViewTabs } from "../../shell/GamutViewTabs";
 import { GamutVolume3D } from "../../components/GamutVolume3D";
 import { useT, type TranslationKey } from "../../i18n";
-import { gamutMaxC, strategyDeltaE, type MappingStrategy } from "../../lib/gamut-utils";
+import {
+  gamutMaxC,
+  sampleGamutBoundary,
+  strategyDeltaE,
+  type GamutKey,
+  type MappingStrategy,
+} from "../../lib/gamut-utils";
 import {
   buildCubeLut,
   buildGamutGltf,
@@ -31,6 +37,7 @@ import {
   buildIccProfile,
   validateIccProfile,
 } from "../../lib/color-artifacts";
+import { buildBoundarySvg } from "@cus/export";
 import { saveAs } from "file-saver";
 
 /** 导出构件中使用的策略技术名（写进文件名 / LUT 标题，不进 UI 文案）。 */
@@ -67,12 +74,11 @@ function GamutBoundaryCut2D({
   const hToX = (h: number) => padL + (h / 360) * plotW;
   const cToY = (c: number) => padT + plotH - (c / 0.45) * plotH;
 
-  const gamutCurve = (gamut: "srgb" | "display-p3" | "rec2020") => {
-    const pts: string[] = [];
-    for (let h = 0; h <= 360; h += 5) {
-      const maxC = gamutMaxC(sliceL, h, gamut);
-      pts.push(`${hToX(h).toFixed(1)},${cToY(maxC).toFixed(1)}`);
-    }
+  const gamutCurve = (gamut: GamutKey) => {
+    // 逐 5° 取点已下沉到 @cus/color（与 MCP cus_gamut_boundary 同源）。
+    const pts = sampleGamutBoundary(sliceL, gamut).map(
+      (p) => `${hToX(p.hue).toFixed(1)},${cToY(p.maxC).toFixed(1)}`,
+    );
     return `M ${pts.join(" L ")}`;
   };
 
@@ -218,20 +224,8 @@ export default function GamutVolumeView() {
   }, [effectiveSpace, notify, t]);
 
   const handleExportSVG = useCallback(() => {
-    const W = 600, H = 300, pad = 30;
-    const plotW = W - 2 * pad, plotH = H - 2 * pad;
-    const xOf = (h: number) => pad + (h / 360) * plotW;
-    const yOf = (c: number) => pad + plotH - (c / 0.4) * plotH;
-    const paths = ["srgb", "display-p3"].map((space) => {
-      const pts = Array.from({ length: 37 }, (_, i) => {
-        const h = i * 10;
-        const mc = gamutMaxC(sliceL, h, space as RGBSpace);
-        return `${xOf(h)},${yOf(mc)}`;
-      });
-      const color = space === "srgb" ? "#6C63FF" : "#00BFA5";
-      return `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2"/>`;
-    });
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#1a1a2e"/>${paths.join("")}<text x="${W / 2}" y="${H - 5}" fill="#908fa0" font-size="11" text-anchor="middle">Hue (0°–360°) @ L=${sliceL.toFixed(2)}</text></svg>`;
+    // 边界 SVG 拼接已抽为 @cus/export 的纯函数，页面与 MCP tool 共用同一实现。
+    const svg = buildBoundarySvg(sliceL);
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     saveAs(blob, `gamut-boundary-l${sliceL.toFixed(2)}.svg`);
     notify(t("gamutVolume.fmtSvg", { l: sliceL.toFixed(2) }));

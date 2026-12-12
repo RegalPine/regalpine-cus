@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./cicd": "./src/cicd.ts",
     "./package.json": "./package.json"
   },
   "dependencies": {

@@ -24,14 +24,12 @@ import {
   volumePointAt,
   volumePointCount,
   VolumeCache,
-  type VolumeSamplerDeps,
 } from "@cus/core";
 import {
   colorDesign,
   colorOutput,
-  evaluateDirtyZone,
+  createVolumeSamplerDeps,
   gamutStatus,
-  isInGamut,
   labToLch,
   labToXyz,
   lchToLab,
@@ -563,44 +561,8 @@ export function ColorSpaceView({
   // ── CUS-UX-02 §5–§8：Volume 采样（懒加载 + 缓存，Renderer 不自行计算颜色）──
   // 采样密度由性能配置决定（§7）；Designer 默认 12³ + 自适应边界细化（§8），
   // 仅在 Volume 图层开启时计算，结果按 space:gamut:resolution 缓存（§45）。
-  const volumeSamplerDeps = useMemo<VolumeSamplerDeps>(
-    () => ({
-      toOklch: (lab: Oklab) => oklabToOklch(lab),
-      gamutOf: (lab: Oklab, target) => {
-        // 廉价三态判定：直接 isInGamut + 一次色度探针，避免 gamutStatus
-        // 对域外点的二分搜索（Volume 采样需对数千点调用，性能敏感）。
-        const ok = oklabToOklch(lab);
-        if (ok.l <= 0 || ok.l >= 1 || ok.c < 1e-7) return "IN_GAMUT";
-        if (!isInGamut(oklchToRgb(ok, target))) return "OUT_OF_GAMUT";
-        const probe = oklchToRgb(
-          { l: ok.l, c: ok.c + Math.max(0.005, ok.c * 0.02), h: ok.h },
-          target,
-        );
-        return isInGamut(probe) ? "IN_GAMUT" : "NEAR_BOUNDARY";
-      },
-      dirtyOf: (lab: Oklab) => {
-        try {
-          const ok = oklabToOklch(lab);
-          return evaluateDirtyZone({ l: ok.l, c: ok.c, h: ok.h ?? 0 }).status;
-        } catch {
-          return "CLEAR";
-        }
-      },
-      displayOf: (lab: Oklab) => {
-        try {
-          const ok = oklabToOklch(lab);
-          const mapped = mapOklchToGamut(
-            { l: ok.l, c: ok.c, h: ok.h },
-            "srgb",
-          );
-          return oklchToRgb(mapped, "srgb");
-        } catch {
-          return { r: 0.5, g: 0.5, b: 0.5 };
-        }
-      },
-    }),
-    [],
-  );
+  // 采样依赖已下沉为 `@cus/color` 的工厂（页面与 MCP cus_gamut_sample / cus_gamut_slice 同源）。
+  const volumeSamplerDeps = useMemo(() => createVolumeSamplerDeps(), []);
   // 采样依赖变化时清空共享缓存并推进代次，避免旧点云脏命中（Phase 4.5 正确性护栏）。
   const samplerGenRef = useRef(0);
   const prevDepsRef = useRef(volumeSamplerDeps);

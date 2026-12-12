@@ -172,6 +172,8 @@ export interface SliceDefinition {
   axis: "L" | "a" | "b";
   value: number;
 }
+/** SliceDefinition.axis 的取值集合（枚举单一来源）。 */
+export const SLICE_AXES = ["L", "a", "b"] as const satisfies readonly SliceDefinition["axis"][];
 /** UX-02 §33：Gamut 边界——由 GamutEngine.maxChroma(L,H,gamut) 采样得到。 */
 export interface GamutBoundary {
   target: "srgb" | "display-p3";
@@ -240,6 +242,13 @@ export interface VolumeSampleConfig {
   refinementLevels?: number;
   /** 目标色域（用于边界判定）。 */
   gamut?: ("srgb" | "display-p3")[];
+  /**
+   * 协作式取消钩子：采样主循环每 512 点回调一次，返回 true 即中止并抛错。
+   *
+   * 页面靠 Worker + RAF 卸载长采样，MCP 是单进程同步执行，只能靠宿主下发的
+   * 取消信号提前退出（ADR-003「取消桥接」）。页面侧不传即保持既有行为。
+   */
+  shouldAbort?: () => boolean;
 }
 
 // ─── §37–§39：标准交互事件 ──────────────────────────────────────────────────

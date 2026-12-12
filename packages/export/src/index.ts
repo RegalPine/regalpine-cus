@@ -62,6 +62,14 @@ function cleanTokensForExport(tokens: ThemeTokens): ThemeTokens {
 export type ExportFormat = "css" | "json" | "ts" | "tailwind" | "dtcg" | "figma";
 export type NamingConvention = "kebab-case" | "camelCase" | "dtcg-dot" | "scss-variable";
 export type GamutPolicy = "dual-p3-srgb" | "srgb-strict" | "display-p3-only";
+
+// 运行时枚举取值（同 @cus/core 口径）：供 MCP / 表单等外部面构造 schema。
+/** 导出格式取值。 */
+export const EXPORT_FORMATS = ["css", "json", "ts", "tailwind", "dtcg", "figma"] as const satisfies readonly ExportFormat[];
+/** 命名约定取值。 */
+export const NAMING_CONVENTIONS = ["kebab-case", "camelCase", "dtcg-dot", "scss-variable"] as const satisfies readonly NamingConvention[];
+/** 色域策略取值。 */
+export const GAMUT_POLICIES = ["dual-p3-srgb", "srgb-strict", "display-p3-only"] as const satisfies readonly GamutPolicy[];
 export interface ExportOptions {
   modes?: ThemeMode[];
   output?: OutputOptions;
@@ -542,3 +550,7 @@ export function toCssVariables(theme: GeneratedTheme): string {
 // 重新导出新格式函数供直接引用。
 export { exportTailwindV4 } from "./tailwind-v4";
 export { exportDTCGJson } from "./dtcg-json";
+// Phase 3A 下沉：色彩工件构建与结构自检（原 apps/designer/src/lib/color-artifacts.ts）。
+export * from "./artifacts";
+// Phase 3A 下沉：CI/CD 配置生成 + Monorepo 包清单（原 data/monorepo-packages.ts 与页面内联模板）。
+export * from "./cicd";

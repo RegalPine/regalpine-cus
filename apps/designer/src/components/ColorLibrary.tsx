@@ -8,35 +8,25 @@
  * variant="compact" 用于主题工作室右栏；"full" 用于独立页面 `/studio/library`。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { parseHex, rgbToOklch } from "@cus/color";
 import { saveAs } from "file-saver";
-import { ASE_PRESET_GROUPS, type AsePresetGroup } from "../data/ase-preset-colors";
+import {
+  ASE_PRESET_GROUPS,
+  flattenPresets,
+  presetFamilyCounts,
+  presetsToCss,
+  presetsToJson,
+  searchPresets,
+  type PresetColor,
+  type PresetFamilyFilter,
+} from "@cus/palette/presets";
 import { useBrandInput } from "../hooks/useBrandInput";
 import { useUIStore } from "../stores/ui-store";
 import { useLibraryStore } from "../stores/library-store";
 import { useT, type TranslationKey } from "../i18n";
 
-type Family =
-  | "all"
-  | "red"
-  | "orange"
-  | "yellow"
-  | "green"
-  | "cyan"
-  | "blue"
-  | "purple"
-  | "pink"
-  | "neutral";
+type Family = PresetFamilyFilter;
 
-interface LibraryColor {
-  name: string;
-  hex: string;
-  group: string;
-  l: number;
-  c: number;
-  h: number;
-  family: Family;
-}
+type LibraryColor = PresetColor;
 
 const FAMILY_DEFS: { key: Family; labelKey: TranslationKey }[] = [
   { key: "all", labelKey: "library.familyAll" },
@@ -50,47 +40,6 @@ const FAMILY_DEFS: { key: Family; labelKey: TranslationKey }[] = [
   { key: "pink", labelKey: "library.familyPink" },
   { key: "neutral", labelKey: "library.familyNeutral" },
 ];
-
-/** 由 OKLCH 实时判定色系：低彩度归入中性色，其余按色相区间分桶。 */
-function classify(l: number, c: number, h: number): Family {
-  if (c < 0.02 || l < 0.06 || l > 0.985) return "neutral";
-  const hue = ((h % 360) + 360) % 360;
-  if (hue < 15 || hue >= 345) return "red";
-  if (hue < 45) return "orange";
-  if (hue < 78) return "yellow";
-  if (hue < 165) return "green";
-  if (hue < 200) return "cyan";
-  if (hue < 258) return "blue";
-  if (hue < 300) return "purple";
-  return "pink";
-}
-
-/** 展开为扁平色表（hex 解析失败的颜色被剔除）。 */
-function flatten(groups: AsePresetGroup[]): LibraryColor[] {
-  const out: LibraryColor[] = [];
-  for (const g of groups) {
-    for (const color of g.colors) {
-      try {
-        const oklch = rgbToOklch(parseHex(color.hex));
-        const h = oklch.h ?? 0;
-        out.push({
-          name: color.name,
-          hex: color.hex.toUpperCase(),
-          group: g.label,
-          l: oklch.l,
-          c: oklch.c,
-          h,
-          family: classify(oklch.l, oklch.c, h),
-        });
-      } catch {
-        /* 非法 hex 不参与索引 */
-      }
-    }
-  }
-  return out;
-}
-
-const toVarName = (hex: string) => `--ase-${hex.replace("#", "").toLowerCase()}`;
 
 export function ColorLibrary({
   variant = "compact",
@@ -117,67 +66,16 @@ export function ColorLibrary({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const allColors = useMemo(() => flatten(ASE_PRESET_GROUPS), []);
-  /** 组标签 → 该组色项，避免过滤时反复扫描全量色表。 */
-  const colorsByGroup = useMemo(() => {
-    const map = new Map<string, LibraryColor[]>();
-    for (const c of allColors) {
-      const list = map.get(c.group);
-      if (list) list.push(c);
-      else map.set(c.group, [c]);
-    }
-    return map;
-  }, [allColors]);
+  const allColors = useMemo(() => flattenPresets(), []);
   const favoriteSet = useMemo(() => new Set(favorites.map((h) => h.toUpperCase())), [favorites]);
 
-  const familyCounts = useMemo(() => {
-    const counts: Record<Family, number> = {
-      all: allColors.length,
-      red: 0,
-      orange: 0,
-      yellow: 0,
-      green: 0,
-      cyan: 0,
-      blue: 0,
-      purple: 0,
-      pink: 0,
-      neutral: 0,
-    };
-    for (const c of allColors) counts[c.family] += 1;
-    return counts;
-  }, [allColors]);
+  const familyCounts = useMemo(() => presetFamilyCounts(allColors), [allColors]);
 
-  /** 过滤 + 分组：色系/收藏/搜索先作用于色，再回填到仍有色可显示的组。 */
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const seen = new Set<string>();
-    const groups: { id: string; label: string; colors: LibraryColor[] }[] = [];
-    let colorTotal = 0;
-
-    for (const g of ASE_PRESET_GROUPS) {
-      const colors = (colorsByGroup.get(g.label) ?? [])
-        .filter((c) => (family === "all" ? true : c.family === family))
-        .filter((c) => (onlyFavorites ? favoriteSet.has(c.hex) : true))
-        .filter((c) => {
-          if (!q) return true;
-          return (
-            c.name.toLowerCase().includes(q) ||
-            c.hex.toLowerCase().includes(q) ||
-            c.group.toLowerCase().includes(q)
-          );
-        })
-        .filter((c) => {
-          if (!dedupe) return true;
-          if (seen.has(c.hex)) return false;
-          seen.add(c.hex);
-          return true;
-        });
-      if (colors.length === 0) continue;
-      colorTotal += colors.length;
-      groups.push({ id: g.id, label: g.label, colors });
-    }
-    return { groups, colorTotal };
-  }, [colorsByGroup, dedupe, family, favoriteSet, onlyFavorites, query]);
+  /** 过滤 + 分组：下沉为 @cus/palette/presets 的纯函数，与 MCP tool 同源。 */
+  const filtered = useMemo(
+    () => searchPresets({ query, family, dedupe, ...(onlyFavorites ? { favorites } : {}) }),
+    [dedupe, family, favorites, onlyFavorites, query],
+  );
 
   // 过滤条件变化时回到首屏，避免残留上一次的增量深度。
   useEffect(() => setVisibleCount(pageSize), [pageSize, query, family, onlyFavorites, dedupe]);
@@ -221,35 +119,11 @@ export function ColorLibrary({
     [actions, notify, t],
   );
 
-  /** 当前筛选结果 → CSS 自定义属性文本。 */
-  const buildCss = useCallback(() => {
-    const lines = visibleGroups.flatMap((g) =>
-      g.colors.map((c) => `  ${toVarName(c.hex)}: ${c.hex}; /* ${c.name} · ${g.label} */`),
-    );
-    return `:root {\n  /* CUS 传统色 · ${new Date().toISOString().slice(0, 10)} · ${lines.length} 色 */\n${lines.join("\n")}\n}\n`;
-  }, [visibleGroups]);
+  /** 当前筛选结果 → CSS 自定义属性文本（保持原行为：仅导出已渲染的可见组）。 */
+  const buildCss = useCallback(() => presetsToCss({ groups: visibleGroups }), [visibleGroups]);
 
   const buildJson = useCallback(
-    () =>
-      JSON.stringify(
-        {
-          generated: new Date().toISOString(),
-          source: "ASE_PRESET_GROUPS",
-          filters: { query, family, onlyFavorites, dedupe },
-          count: filtered.colorTotal,
-          colors: filtered.groups.flatMap((g) =>
-            g.colors.map((c) => ({
-              name: c.name,
-              hex: c.hex,
-              group: g.label,
-              oklch: { l: +c.l.toFixed(4), c: +c.c.toFixed(4), h: +c.h.toFixed(2) },
-              family: c.family,
-            })),
-          ),
-        },
-        null,
-        2,
-      ),
+    () => presetsToJson(filtered, { filters: { query, family, onlyFavorites, dedupe } }),
     [dedupe, family, filtered, onlyFavorites, query],
   );
 

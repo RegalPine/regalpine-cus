@@ -5,11 +5,25 @@
  * 布局：快速操作 + 4 个指标卡 + 筛选栏 + 11×11 交叉对比矩阵 + 检查器 + CVD 模拟器。
  */
 import { useMemo, useState, useCallback } from "react";
-import { contrastRatio, colorDesign, renderColor, hexToOklch, createOklchColor } from "@cus/color";
+import {
+  approxApcaLc as apcaLcFromLightness,
+  compensateForegroundL,
+  contrastRatio,
+  contrastStatus,
+  colorDesign,
+  renderColor,
+  hexToOklch,
+  WCAG_AA_RATIO,
+  type ContrastStatus,
+} from "@cus/color";
 import type { V2Color, ThemeMode } from "@cus/core";
 import { useBrandStore } from "../../stores/brand-store";
 import { simulateCVDColor } from "../../lib/cvd-sim";
-import type { CVDType } from "../../lib/cvd-sim";
+import {
+  LOWLIGHT_CSS_FILTER,
+  type CVDType,
+  type CvdSimulationMode,
+} from "../../lib/cvd-sim";
 import { useViewStore } from "../../stores/view-store";
 import { useUIStore } from "../../stores/ui-store";
 import { useThemeEngine } from "../../hooks/useThemeEngine";
@@ -22,13 +36,8 @@ import { MaterialIcon } from "../../shared/icons/MaterialIcon";
 import { useT } from "../../i18n";
 import type { TranslationKey } from "../../i18n";
 
-type ContrastStatus = "aaa" | "aa" | "large" | "fail";
-
 export function getStatus(ratio: number): ContrastStatus {
-  if (ratio >= 7) return "aaa";
-  if (ratio >= 4.5) return "aa";
-  if (ratio >= 3) return "large";
-  return "fail";
+  return contrastStatus(ratio);
 }
 
 function statusColor(status: ContrastStatus): string {
@@ -51,7 +60,7 @@ function statusLabel(status: ContrastStatus): string {
 
 type FilterMode = "all" | "passing" | "failing" | "dark-on-light" | "light-on-dark" | "high-contrast" | "low-contrast";
 type MetricMode = "wcag" | "apca" | "both";
-type CvdMode = "normal" | "protanopia" | "deuteranopia" | "tritanopia" | "achromatopsia" | "lowlight";
+type CvdMode = CvdSimulationMode;
 
 interface MatrixCell {
   bgName: string;
@@ -65,13 +74,7 @@ interface MatrixCell {
 
 /** APCA Lc 近似计算（基于 OKLCH L 差值） */
 function approxApcaLc(fgColor: V2Color, bgColor: V2Color): number {
-  const fgL = colorDesign(fgColor).l;
-  const bgL = colorDesign(bgColor).l;
-  const delta = fgL - bgL;
-  const polarity = delta >= 0 ? 1 : -1;
-  const absDiff = Math.abs(delta);
-  const lc = Math.round(polarity * (Math.pow(absDiff, 0.65) * 105));
-  return Math.max(-108, Math.min(108, lc));
+  return apcaLcFromLightness(colorDesign(fgColor).l, colorDesign(bgColor).l);
 }
 
 /** CVD 本地模式 → CVDType 映射（lowlight 用特殊 CSS 滤镜） */
@@ -85,7 +88,7 @@ const CVD_TYPE_MAP: Record<CvdMode, CVDType | "lowlight"> = {
 };
 
 /** lowlight 模式 CSS 滤镜（非标准 CVD，保留 CSS 近似） */
-const LOWLIGHT_FILTER = "brightness(0.6) contrast(1.3)";
+const LOWLIGHT_FILTER = LOWLIGHT_CSS_FILTER;
 
 const cvdLabelKeys: Record<CvdMode, TranslationKey> = {
   normal: "contrast.cvdNormal",
@@ -261,46 +264,17 @@ export default function ContrastMatrixView() {
   const applyCompensation = useCallback(() => {
     if (!selectedCell) return;
     
-    const targetRatio = 4.5; // WCAG AA
     const bgL = colorDesign(selectedCell.bgColor).l;
     const fgOklch = hexToOklch(renderColor(selectedCell.fgColor, effectiveSpace));
-    
-    // 二分查找目标亮度
-    let minL = 0.1;
-    let maxL = 0.95;
-    let optimalL = fgOklch.l;
-    
-    // 判断是深色还是浅色背景
-    const isDarkBg = bgL < 0.5;
-    
-    for (let i = 0; i < 20; i++) {
-      const testL = (minL + maxL) / 2;
-      const testColor = createOklchColor({ ...fgOklch, l: testL }, 1);
-      const testHex = testColor.hex;
-      const bgHex = renderColor(selectedCell.bgColor, effectiveSpace);
-      
-      try {
-        const ratio = contrastRatio(testHex, bgHex);
-        
-        if (ratio >= targetRatio) {
-          optimalL = testL;
-          // 继续查找更接近边界的值
-          if (isDarkBg) {
-            maxL = testL; // 尝试更亮
-          } else {
-            minL = testL; // 尝试更暗
-          }
-        } else {
-          if (isDarkBg) {
-            minL = testL; // 需要更亮
-          } else {
-            maxL = testL; // 需要更暗
-          }
-        }
-      } catch {
-        break;
-      }
-    }
+    const bgHex = renderColor(selectedCell.bgColor, effectiveSpace);
+
+    // 亮度二分已下沉到 @cus/color（与 MCP cus_contrast_matrix 同源）。
+    const { optimalL } = compensateForegroundL({
+      fg: fgOklch,
+      bgHex,
+      bgL,
+      targetRatio: WCAG_AA_RATIO,
+    });
     
     // 应用调整后的颜色
     actions.applyLch({ ...fgOklch, l: optimalL });

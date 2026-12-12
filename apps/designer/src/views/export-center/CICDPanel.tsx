@@ -1,10 +1,11 @@
 /**
  * CICDPanel — CI/CD 自动化校验面板（展示层）。
  * 检查项聚合自当前主题的 validation 报告，状态与明细均由真实校验结果推导。
- * 产物生成（.github/workflows / .gitlab-ci.yml）在 ExportCenterView.generateCICD，属独立链路。
+ * 脚本预览模板与导出中心的产物模板同源，均取自 @cus/export/cicd（Phase 3A 下沉）。
  */
 import { useMemo, useState, useCallback } from "react";
 import type { GeneratedTheme, ValidationCategory, ValidationResult, ValidationStatus } from "@cus/core";
+import { CI_WORKFLOW_PREVIEW } from "@cus/export/cicd";
 import { MaterialIcon } from "../../shared/icons/MaterialIcon";
 import { useT } from "../../i18n";
 import { useUIStore } from "../../stores/ui-store";
@@ -14,32 +15,6 @@ interface Check {
   status: ValidationStatus;
   summary: string;
 }
-
-/** CI 脚本预览内容：仅使用仓库根 package.json 中真实存在的脚本。 */
-const WORKFLOW = `# .github/workflows/tokens.yml
-on:
-  push:
-    paths:
-      - 'packages/theme/**'
-      - 'apps/designer/src/styles/**'
-
-jobs:
-  validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build:packages
-`;
 
 const STATUS_ICON: Record<ValidationStatus, string> = {
   PASS: "check_circle",
@@ -84,7 +59,7 @@ export function CICDPanel({ result }: { result: GeneratedTheme }) {
 
   const handleCopy = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(WORKFLOW);
+      await navigator.clipboard.writeText(CI_WORKFLOW_PREVIEW);
       useUIStore.getState().setToast(t("exportCenter.scriptCopied"));
     } catch {
       useUIStore.getState().setToast(t("exportCenter.cicdCopyFail"));
@@ -129,7 +104,7 @@ export function CICDPanel({ result }: { result: GeneratedTheme }) {
             </button>
           </div>
           <pre className="font-code-value text-[10px] text-on-surface-variant whitespace-pre-wrap overflow-x-auto max-h-48">
-            {WORKFLOW}
+            {CI_WORKFLOW_PREVIEW}
           </pre>
         </div>
       )}
