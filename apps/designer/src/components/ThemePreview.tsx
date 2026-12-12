@@ -7,6 +7,33 @@ import { Modal } from "./Modal";
 import { usePreviewSpace } from "./PreviewSpace";
 import { useT } from "../i18n";
 
+/** 预览面板设置持久化键（localStorage）。 */
+const PREVIEW_SETTINGS_KEY = "cus-preview-settings-v1";
+
+interface SavedPreviewSettings {
+  email: string;
+  nav: string;
+  selected: string[];
+}
+
+function loadPreviewSettings(): SavedPreviewSettings | null {
+  try {
+    const raw = localStorage.getItem(PREVIEW_SETTINGS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedPreviewSettings>;
+    if (typeof parsed.email !== "string") return null;
+    return {
+      email: parsed.email,
+      nav: typeof parsed.nav === "string" ? parsed.nav : "",
+      selected: Array.isArray(parsed.selected)
+        ? parsed.selected.filter((v): v is string => typeof v === "string")
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 const roles = ["success", "warning", "danger", "info"] as const;
 const roleKeys = {
   success: "preview.roleSuccess",
@@ -27,22 +54,45 @@ export function ThemePreview({
   const space = usePreviewSpace();
   const navKeys = ["preview.navOverview", "preview.navProjects", "preview.navSettings"] as const;
   const navValues = ["总览", "项目", "设置"] as const;
-  const [nav, setNav] = useState<string>(navValues[0]);
-  const [selected, setSelected] = useState<string[]>([t("preview.brandExperience")]);
+  const [restored] = useState(loadPreviewSettings);
+  const [nav, setNav] = useState<string>(() =>
+    restored?.nav && (navValues as readonly string[]).includes(restored.nav)
+      ? restored.nav
+      : navValues[0],
+  );
   const [projects, setProjects] = useState([
     t("preview.brandExperience"),
     t("preview.redesignProject"),
     t("preview.sampleHeading"),
   ]);
+  const [selected, setSelected] = useState<string[]>(() => {
+    const saved = restored?.selected.filter((v) =>
+      [
+        t("preview.brandExperience"),
+        t("preview.redesignProject"),
+        t("preview.sampleHeading"),
+      ].includes(v),
+    );
+    return saved && saved.length > 0 ? saved : [t("preview.brandExperience")];
+  });
+  const [email, setEmail] = useState(restored?.email ?? "");
   const [dialog, setDialog] = useState(false);
-  const [notice, setNotice] = useState(t("preview.readyNotice"));
+  const [notice, setNotice] = useState(
+    restored?.email ? t("preview.settingsRestored") : t("preview.readyNotice"),
+  );
   const [loading, setLoading] = useState(false);
-  function save() {
+  /** 真实持久化：写入 localStorage，刷新后由 loadPreviewSettings 恢复。 */
+  function save(emailValue: string) {
     setLoading(true);
-    window.setTimeout(() => {
-      setLoading(false);
+    try {
+      const payload: SavedPreviewSettings = { email: emailValue, nav, selected };
+      localStorage.setItem(PREVIEW_SETTINGS_KEY, JSON.stringify(payload));
       setNotice(t("preview.settingsApplied"));
-    }, 800);
+    } catch {
+      setNotice(t("preview.saveFailed"));
+    } finally {
+      setLoading(false);
+    }
   }
   const densitySuffix = density === "compact"
     ? t("preview.densityCompact")
@@ -187,7 +237,7 @@ export function ThemePreview({
             className="sample-form"
             onSubmit={(e) => {
               e.preventDefault();
-              save();
+              save(email.trim());
             }}
           >
             <label>
@@ -195,7 +245,10 @@ export function ThemePreview({
               <input
                 aria-label={t("preview.ariaEmail", { mode: tokens.mode })}
                 type="email"
+                name="email"
                 required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@studio.design"
               />
             </label>

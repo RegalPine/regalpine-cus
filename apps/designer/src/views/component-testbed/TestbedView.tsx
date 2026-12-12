@@ -5,7 +5,8 @@
  * 布局：控制栏 + 双列 Light/Dark 组件测试区 + CSS 变量诊断面板 + 色度倍增器。
  */
 import { useState, useCallback, useMemo } from "react";
-import { renderColor } from "@cus/color";
+import { renderColor, colorDesign, contrastRatio, parseHex, relativeLuminance } from "@cus/color";
+import type { ThemeMode, V2Color } from "@cus/core";
 import { useBrandStore } from "../../stores/brand-store";
 import type { Density } from "../../stores/view-store";
 import { useThemeEngine } from "../../hooks/useThemeEngine";
@@ -15,11 +16,43 @@ import { MaterialIcon } from "../../shared/icons/MaterialIcon";
 import { useT } from "../../i18n";
 import { saveAs } from "file-saver";
 import { useUIStore } from "../../stores/ui-store";
+import { resolveTokenColor } from "../../lib/analysis-utils";
+import { realMaxChroma, deltaE2000Oklch } from "../../lib/gamut-utils";
+import { getStatus } from "../contrast-matrix/ContrastMatrixView";
 
 type ViewMode = "split" | "light" | "dark";
 type AmbientMode = "d65" | "oled" | "warm";
 type ForcedState = "normal" | "hover" | "focus" | "disabled" | "skeleton";
 type SegmentedTab = "tokens" | "cssVars" | "wcagMap";
+
+/** primary 色阶相邻 ΔE2000 统计（感知均匀度）。 */
+interface ScaleStats {
+  values: number[];
+  mean: number;
+  min: number;
+  max: number;
+}
+
+/** 单个模式的真实面板指标。 */
+interface PanelMetric {
+  ratio: number;
+  grade: ReturnType<typeof getStatus>;
+  coord: string;
+  surfaceHex: string;
+  textHex: string;
+  primaryCss: string;
+  surfaceCss: string;
+  accentCss: string;
+  destructiveBg: string;
+  destructiveText: string;
+}
+
+/** OKLCH → `oklch(l c h)` 代码串。 */
+function oklchCode(color: V2Color | undefined, fallback: string): string {
+  if (!color) return fallback;
+  const d = colorDesign(color);
+  return `oklch(${d.l.toFixed(2)} ${d.c.toFixed(3)} ${d.h?.toFixed(1) ?? "0"})`;
+}
 
 /* ─── 子组件：Dropdown 弹出菜单 ─── */
 function DropdownMenu({ mutedText, mode }: { mutedText: string; mode: "light" | "dark" }) {
@@ -153,28 +186,48 @@ function ColorSlider({ value, onChange, primaryColor, label, disabled }: {
 }
 
 /* ─── 子组件：Metric Card with Sparkline ─── */
-function MetricCard({ primaryColor, mode }: { primaryColor: string; mode: "light" | "dark" }) {
+function MetricCard({ primaryColor, mode, stats }: { primaryColor: string; mode: "light" | "dark"; stats: ScaleStats }) {
   const t = useT();
   const bg = mode === "light" ? "#f8fafc" : "#1c2028";
   const text = mode === "light" ? "#0f172a" : "#dfe2ee";
   const mutedText = mode === "light" ? "#64748b" : "#908fa0";
   const badgeBg = mode === "light" ? "#dcfce7" : "rgba(78,222,163,0.15)";
   const badgeText = mode === "light" ? "#15803d" : "#4edea3";
+  // 真实火花线：相邻阶梯 ΔE2000 序列归一化到 160×40 视口
+  const sparkPath = (() => {
+    const vals = stats.values;
+    if (vals.length < 2) return "";
+    const max = Math.max(...vals, 1e-6);
+    const min = Math.min(...vals);
+    const span = Math.max(max - min, 1e-6);
+    const pts = vals.map((v, i) => {
+      const x = (i / (vals.length - 1)) * 160;
+      const y = 36 - ((v - min) / span) * 32;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    return `M${pts.join(" L")}`;
+  })();
 
   return (
     <div className="p-space-sm rounded flex flex-col justify-between" style={{ background: bg }}>
       <div className="flex items-center justify-between mb-1">
         <span className="font-label-sm text-label-sm" style={{ color: mutedText }}>{t("testbed.perceptualUniformity")}</span>
-        <span className="px-1.5 py-0.5 rounded font-code-value text-[10px] font-semibold" style={{ background: badgeBg, color: badgeText }}>+24.5%</span>
+        <span className="px-1.5 py-0.5 rounded font-code-value text-[10px] font-semibold" style={{ background: badgeBg, color: badgeText }}>
+          {stats.values.length > 0 ? `${stats.min.toFixed(2)}–${stats.max.toFixed(2)}` : "—"}
+        </span>
       </div>
       <div className="flex items-baseline gap-2 mb-2">
-        <span className="font-headline-lg text-headline-lg font-bold" style={{ color: text }}>0.9984</span>
+        <span className="font-headline-lg text-headline-lg font-bold" style={{ color: text }}>{stats.values.length > 0 ? stats.mean.toFixed(2) : "—"}</span>
         <span className="font-code-value text-[11px]" style={{ color: mutedText }}>{t("testbed.oklchMse")}</span>
       </div>
       <div className="w-full h-10">
         <svg className="w-full h-full" fill="none" viewBox="0 0 160 40" style={{ color: primaryColor }}>
-          <path d="M0,35 Q30,10 60,25 T120,8 T160,2" stroke="currentColor" strokeLinecap="round" strokeWidth="2.5" />
-          <path d="M0,35 Q30,10 60,25 T120,8 T160,2 L160,40 L0,40 Z" fill="currentColor" opacity={mode === "light" ? 0.08 : 0.15} />
+          {sparkPath && (
+            <>
+              <path d={sparkPath} stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
+              <path d={`${sparkPath} L160,40 L0,40 Z`} fill="currentColor" opacity={mode === "light" ? 0.08 : 0.15} />
+            </>
+          )}
         </svg>
       </div>
     </div>
@@ -217,7 +270,7 @@ function AvatarStack({ mode }: { mode: "light" | "dark" }) {
 }
 
 /* ─── 子组件：Code Block Preview ─── */
-function CodeBlockPreview({ mode }: { mode: "light" | "dark" }) {
+function CodeBlockPreview({ mode, primaryCss, surfaceCss, accentCss }: { mode: "light" | "dark"; primaryCss: string; surfaceCss: string; accentCss: string }) {
   const t = useT();
   const bg = "#0f172a";
   const text = "#f8fafc";
@@ -234,13 +287,13 @@ function CodeBlockPreview({ mode }: { mode: "light" | "dark" }) {
         <span style={{ color: specColor }}>{t("testbed.cssVarSpec")}</span>
       </div>
       <div>
-        <span style={{ color: tagColor }}>--sys-primary</span>: <span style={{ color: funcColor }}>oklch</span>(0.58 0.24 275.4);
+        <span style={{ color: tagColor }}>--sys-primary</span>: <span style={{ color: funcColor }}>{primaryCss}</span>;
       </div>
       <div>
-        <span style={{ color: tagColor }}>--sys-surface</span>: <span style={{ color: funcColor }}>oklch</span>(0.98 0.01 260.0);
+        <span style={{ color: tagColor }}>--sys-surface</span>: <span style={{ color: funcColor }}>{surfaceCss}</span>;
       </div>
       <div>
-        <span style={{ color: tagColor }}>--sys-accent</span>: <span style={{ color: accentColor }}>oklch</span>(0.82 0.18 152.3);
+        <span style={{ color: tagColor }}>--sys-accent</span>: <span style={{ color: accentColor }}>{accentCss}</span>;
       </div>
     </div>
   );
@@ -288,7 +341,7 @@ export default function TestbedView() {
   const [ambient, setAmbient] = useState<AmbientMode>("d65");
   const [chromaMultiplier, setChromaMultiplier] = useState(1.0);
   const [sliderL, setSliderL] = useState(0.58);
-  const [apcaToggle, setApcaToggle] = useState(true);
+  const [wcagToggle, setWcagToggle] = useState(true);
   const [segTab, setSegTab] = useState<SegmentedTab>("tokens");
   const [toastVisible, setToastVisible] = useState(true);
 
@@ -303,8 +356,116 @@ export default function TestbedView() {
     return s ? renderColor(s, effectiveSpace) : "#4edea3";
   }, [result, effectiveSpace]);
 
-  const destructiveColor = "#ffb4ab";
-  const destructiveBg = "#93000a";
+  // ── 面板真实指标（每个模式：文本/表面对比度 + 表面坐标 + 代码串 + 危险色） ──
+  const panelMetrics = useMemo((): Record<"light" | "dark", PanelMetric> => {
+    const build = (mode: "light" | "dark"): PanelMetric => {
+      const textColor = resolveTokenColor(result, mode, "text.primary");
+      const surfaceColor = resolveTokenColor(result, mode, "surface.default");
+      const actionColor = resolveTokenColor(result, mode, "action.primary");
+      const accentColor = resolveTokenColor(result, mode, "accent.solid");
+      const dangerSoft = resolveTokenColor(result, mode, "feedback.danger.soft");
+      const dangerFg = resolveTokenColor(result, mode, "feedback.danger.foreground");
+      const hexOf = (color: V2Color | undefined, fallback: string) =>
+        color ? renderColor(color, "srgb") : fallback;
+      const textHex = hexOf(textColor, mode === "light" ? "#0f172a" : "#dfe2ee");
+      const surfaceHex = hexOf(surfaceColor, mode === "light" ? "#ffffff" : "#0f131c");
+      let ratio = 1;
+      try {
+        ratio = contrastRatio(textHex, surfaceHex);
+      } catch {
+        ratio = 1;
+      }
+      const design = surfaceColor ? colorDesign(surfaceColor) : null;
+      return {
+        ratio,
+        grade: getStatus(ratio),
+        coord: design ? `L=${design.l.toFixed(2)} C=${design.c.toFixed(3)}` : "—",
+        surfaceHex,
+        textHex,
+        primaryCss: oklchCode(actionColor, "oklch(0.58 0.24 275.4)"),
+        surfaceCss: oklchCode(surfaceColor, "oklch(0.98 0.01 260.0)"),
+        accentCss: oklchCode(accentColor, "oklch(0.82 0.18 152.3)"),
+        destructiveBg: hexOf(dangerSoft, mode === "light" ? "#fee2e2" : "#93000a"),
+        destructiveText: hexOf(dangerFg, mode === "light" ? "#b91c1c" : "#ffb4ab"),
+      };
+    };
+    return { light: build("light"), dark: build("dark") };
+  }, [result]);
+
+  // ── primary 色阶相邻 ΔE2000（感知均匀度，真实计算） ──
+  const scaleStats = useMemo((): ScaleStats => {
+    const steps = Object.entries(result.palette.primary)
+      .map(([, color]) => colorDesign(color))
+      .sort((a, b) => a.l - b.l);
+    const values: number[] = [];
+    for (let i = 1; i < steps.length; i++) {
+      values.push(deltaE2000Oklch(steps[i - 1], steps[i]));
+    }
+    if (values.length === 0) return { values, mean: 0, min: 0, max: 0 };
+    const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+    return { values, mean, min: Math.min(...values), max: Math.max(...values) };
+  }, [result]);
+
+  // ── 品牌色域状态（真实 maxChroma + ΔE2000 裁剪量） ──
+  const brandGamut = useMemo(() => {
+    const b = result.brand.oklch;
+    const maxS = realMaxChroma(b.l, b.h, "srgb");
+    const maxP = realMaxChroma(b.l, b.h, "display-p3");
+    const inS = b.c <= maxS + 1e-4;
+    const inP = b.c <= maxP + 1e-4;
+    const mapped = { ...b, c: Math.min(b.c, maxP) };
+    return { chroma: b.c, inS, inP, deltaE: inP ? 0 : deltaE2000Oklch(b, mapped) };
+  }, [result]);
+
+  // ── 诊断面板：三个真实 CSS 变量 + 亮度 / 对比度 ──
+  const diagnostics = useMemo(() => {
+    const mode: ThemeMode = viewMode === "light" ? "light" : "dark";
+    const action = resolveTokenColor(result, mode, "action.primary");
+    const surface = resolveTokenColor(result, mode, "surface.default");
+    const border = resolveTokenColor(result, mode, "border.strong");
+    const text = resolveTokenColor(result, mode, "text.primary");
+    const hexOf = (color: V2Color | undefined, fallback: string) =>
+      color ? renderColor(color, "srgb") : fallback;
+    const actionHex = hexOf(action, "#494bd6");
+    const surfaceHex = hexOf(surface, "#0f131c");
+    const borderHex = hexOf(border, "#464554");
+    const textHex = hexOf(text, "#dfe2ee");
+    let luminance = 0;
+    try {
+      luminance = relativeLuminance(parseHex(actionHex));
+    } catch {
+      luminance = 0;
+    }
+    let textRatio = 1;
+    try {
+      textRatio = contrastRatio(textHex, surfaceHex);
+    } catch {
+      textRatio = 1;
+    }
+    let borderRatio = 1;
+    try {
+      borderRatio = contrastRatio(borderHex, surfaceHex);
+    } catch {
+      borderRatio = 1;
+    }
+    return {
+      primaryCss: oklchCode(action, "oklch(0.58 0.24 275.4)"),
+      surfaceCss: oklchCode(surface, "oklch(0.18 0.02 260.0)"),
+      borderCss: oklchCode(border, "oklch(0.40 0.12 275.4)"),
+      luminance,
+      textRatio,
+      borderRatio,
+      borderPass: borderRatio >= 3,
+    };
+  }, [result, viewMode]);
+
+  // 当前视图下最差的文本/表面对比度（顶部实时状态）
+  const overall = useMemo(() => {
+    const { light, dark } = panelMetrics;
+    if (viewMode === "light") return light;
+    if (viewMode === "dark") return dark;
+    return light.ratio <= dark.ratio ? light : dark;
+  }, [panelMetrics, viewMode]);
 
   // 密度通过 data-density 属性覆盖 spacing token，控制组件间距关系
 
@@ -321,7 +482,7 @@ export default function TestbedView() {
   const handleSnapshot = useCallback(() => {
     const snapshot = {
       timestamp: new Date().toISOString(),
-      config: { viewMode, density, forcedState, ambient, chromaMultiplier, sliderL, apcaToggle },
+      config: { viewMode, density, forcedState, ambient, chromaMultiplier, sliderL, wcagToggle },
       brand: { hex: brand, oklch: result.brand.oklch },
       designOptions,
       effectiveSpace,
@@ -331,25 +492,31 @@ export default function TestbedView() {
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json;charset=utf-8" });
     saveAs(blob, `testbed-snapshot-${Date.now()}.json`);
     useUIStore.getState().setToast(t("testbed.snapshotExported"));
-  }, [viewMode, density, forcedState, ambient, chromaMultiplier, sliderL, apcaToggle, brand, designOptions, effectiveSpace, result, t]);
+  }, [viewMode, density, forcedState, ambient, chromaMultiplier, sliderL, wcagToggle, brand, designOptions, effectiveSpace, result, t]);
 
-  // 应用所有通道
+  // 应用所有通道：把色度倍增器写入真实色度偏好（muted / balanced / vivid），驱动主题重新生成
   const handleApplyAllChannels = useCallback(() => {
-    useUIStore.getState().setToast(t("testbed.channelsApplied", { multiplier: chromaMultiplier.toFixed(2) }));
-  }, [chromaMultiplier, t]);
+    const chroma: "muted" | "balanced" | "vivid" =
+      chromaMultiplier < 0.95 ? "muted" : chromaMultiplier > 1.08 ? "vivid" : "balanced";
+    useBrandStore.getState().setDesignOptions({ ...designOptions, chroma });
+    // 倍增器已落到真实色度偏好，预览滤镜归零避免重复叠加
+    setChromaMultiplier(1);
+    useUIStore.getState().setToast(
+      t("testbed.channelsApplied", { multiplier: chromaMultiplier.toFixed(2), chroma }),
+    );
+  }, [chromaMultiplier, designOptions, t]);
 
   // 交互状态 CSS class
   const stateClass = forcedState === "hover" ? "opacity-80 scale-[1.02]" : forcedState === "focus" ? "ring-2 ring-primary ring-offset-2 ring-offset-surface" : forcedState === "disabled" ? "opacity-40 pointer-events-none" : forcedState === "skeleton" ? "animate-pulse bg-surface-container-high" : "";
 
   /** 渲染单个面板（Light 或 Dark） */
   const renderComponentPanel = (mode: "light" | "dark") => {
+    const metric = panelMetrics[mode];
     const bg = mode === "light" ? "#f8fafc" : "#0f131c";
     const text = mode === "light" ? "#0f172a" : "#dfe2ee";
     const surfaceBg = mode === "light" ? "#ffffff" : "#1c2028";
     const mutedText = mode === "light" ? "#64748b" : "#908fa0";
     const outlineText = mode === "light" ? "#94a3b8" : "#464554";
-    const wcagRatio = mode === "light" ? "11.2:1" : "14.6:1";
-    const oklchCoord = mode === "light" ? "L=0.98 C=0.01" : "L=0.18 C=0.02";
     const statusDot = mode === "light" ? "#10b981" : "#4edea3";
     const isDisabled = forcedState === "disabled";
 
@@ -364,10 +531,10 @@ export default function TestbedView() {
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full" style={{ background: primaryColor }} />
             <span className="font-ui text-[16px] font-semibold tracking-tight" style={{ color: text }}>{mode === "light" ? t("testbed.lightTarget") : t("testbed.darkTarget")}</span>
-            <span className="font-code-value text-[11px] px-1.5 py-0.5 rounded" style={{ background: mode === "light" ? "#e2e8f0" : "#262a33", color: mutedText }}>{oklchCoord}</span>
+            <span className="font-code-value text-[11px] px-1.5 py-0.5 rounded" style={{ background: mode === "light" ? "#e2e8f0" : "#262a33", color: mutedText }}>{metric.coord}</span>
           </div>
           <div className="flex items-center gap-2 font-code-value text-[11px]" style={{ color: mutedText }}>
-            <span>WCAG AAA {wcagRatio}</span>
+            <span>{metric.grade.toUpperCase()} {metric.ratio.toFixed(2)}:1</span>
             <span className="w-1.5 h-1.5 rounded-full" style={{ background: statusDot }} />
           </div>
         </div>
@@ -394,7 +561,7 @@ export default function TestbedView() {
               {t("testbed.ghostLink")}
             </button>
             {/* Destructive */}
-            <button className={`px-space-sm py-1.5 rounded font-label-md text-label-md flex items-center gap-1 transition-colors ${stateClass}`} style={{ background: mode === "light" ? "#fee2e2" : destructiveBg, color: mode === "light" ? "#b91c1c" : destructiveColor }}>
+            <button className={`px-space-sm py-1.5 rounded font-label-md text-label-md flex items-center gap-1 transition-colors ${stateClass}`} style={{ background: metric.destructiveBg, color: metric.destructiveText }}>
               <MaterialIcon name="delete" size={16} />
               {t("testbed.delete")}
             </button>
@@ -426,6 +593,7 @@ export default function TestbedView() {
                 <input
                   type="text"
                   value="brand-primary-900"
+                  readOnly
                   className={`w-full pl-8 pr-space-sm py-1.5 rounded font-code-value text-code-value shadow-inner focus:outline-none transition-all ${stateClass}`}
                   style={{
                     background: mode === "light" ? "#f8fafc" : "#0a0e16",
@@ -438,18 +606,19 @@ export default function TestbedView() {
             </div>
             {/* Error Input */}
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-medium flex items-center justify-between" style={{ color: mode === "light" ? "#b91c1c" : destructiveColor }}>
+              <label className="font-label-sm text-label-sm font-medium flex items-center justify-between" style={{ color: metric.destructiveText }}>
                 <span>{t("testbed.chromaSaturation")}</span>
-                <span className="font-code-value text-[10px]">dE 4.8 Clipping</span>
+                <span className="font-code-value text-[10px]">ΔE {brandGamut.deltaE.toFixed(1)} {brandGamut.inP ? "OK" : "Clipping"}</span>
               </label>
               <input
                 type="text"
-                value="0.328 (Out of P3)"
+                value={`${brandGamut.chroma.toFixed(3)} (${brandGamut.inP ? "In P3" : "Out of P3"})`}
+                readOnly
                 className={`w-full px-space-sm py-1.5 rounded font-code-value text-code-value focus:outline-none ${stateClass}`}
                 style={{
-                  background: mode === "light" ? "#fef2f2" : "rgba(255,180,171,0.1)",
-                  color: mode === "light" ? "#991b1b" : destructiveColor,
-                  boxShadow: `0 0 0 2px ${mode === "light" ? "#ef4444" : destructiveColor}`,
+                  background: metric.destructiveBg,
+                  color: metric.destructiveText,
+                  boxShadow: `0 0 0 2px ${metric.destructiveText}`,
                 }}
                 disabled={isDisabled}
               />
@@ -462,7 +631,7 @@ export default function TestbedView() {
               <input type="checkbox" defaultChecked className="w-4 h-4 rounded cursor-pointer" style={{ accentColor: primaryColor }} disabled={isDisabled} />
               <span className="font-label-sm text-label-sm" style={{ color: mode === "light" ? "#334155" : text }}>{t("testbed.clampGamut")}</span>
             </label>
-            <ToggleSwitch checked={apcaToggle} onChange={setApcaToggle} label="APCA 2.0" primaryColor={primaryColor} disabled={isDisabled} />
+            <ToggleSwitch checked={wcagToggle} onChange={setWcagToggle} label={t("testbed.wcagToggle")} primaryColor={primaryColor} disabled={isDisabled} />
             <ColorSlider value={sliderL} onChange={setSliderL} primaryColor={primaryColor} label="L" disabled={isDisabled} />
           </div>
         </div>
@@ -474,11 +643,11 @@ export default function TestbedView() {
             <span className="font-code-value text-[11px]" style={{ color: outlineText }}>&lt;MetricCard /&gt;</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-space-md">
-            <MetricCard primaryColor={primaryColor} mode={mode} />
+            <MetricCard primaryColor={primaryColor} mode={mode} stats={scaleStats} />
             <AvatarStack mode={mode} />
           </div>
           {/* Code Block */}
-          <CodeBlockPreview mode={mode} />
+          <CodeBlockPreview mode={mode} primaryCss={metric.primaryCss} surfaceCss={metric.surfaceCss} accentCss={metric.accentCss} />
         </div>
 
         {/* ── Section 4: Feedback Banners & Alerts ── */}
@@ -531,7 +700,7 @@ export default function TestbedView() {
         <div className="flex items-center gap-space-sm font-label-sm text-label-sm">
           <span className="text-on-surface-variant flex items-center gap-1">
             <MaterialIcon name="verified_user" size={16} className="text-secondary" />
-            {t("testbed.apcaPassed")}
+            {t("testbed.apcaPassed")} · {overall.grade.toUpperCase()} {overall.ratio.toFixed(2)}:1
           </span>
           <div className="h-3 w-px bg-outline-variant" />
           <button
@@ -649,18 +818,18 @@ export default function TestbedView() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-space-sm p-space-md rounded-lg bg-surface-container-lowest font-code-value text-code-value">
             <div className="flex flex-col gap-1 p-space-xs rounded bg-surface-container-low">
               <span className="text-outline text-[11px]">--cus-primary</span>
-              <span className="text-primary font-semibold">oklch(0.58 0.24 275.4)</span>
-              <span className="text-on-surface-variant text-[10px]">{t("testbed.relLuminance")}: 0.28</span>
+              <span className="text-primary font-semibold">{diagnostics.primaryCss}</span>
+              <span className="text-on-surface-variant text-[10px]">{t("testbed.relLuminance")}: {diagnostics.luminance.toFixed(3)}</span>
             </div>
             <div className="flex flex-col gap-1 p-space-xs rounded bg-surface-container-low">
               <span className="text-outline text-[11px]">--cus-surface</span>
-              <span className="text-on-surface font-semibold">oklch(0.18 0.02 260.0)</span>
-              <span className="text-on-surface-variant text-[10px]">{t("testbed.apcaScore")}: Lc 84</span>
+              <span className="text-on-surface font-semibold">{diagnostics.surfaceCss}</span>
+              <span className="text-on-surface-variant text-[10px]">{t("testbed.apcaScore")}: {diagnostics.textRatio.toFixed(2)}:1</span>
             </div>
             <div className="flex flex-col gap-1 p-space-xs rounded bg-surface-container-low">
               <span className="text-outline text-[11px]">--cus-border-interactive</span>
-              <span className="text-secondary font-semibold">oklch(0.40 0.12 275.4)</span>
-              <span className="text-on-surface-variant text-[10px]">{t("testbed.hairlineContrast")}: 4.5:1 Pass</span>
+              <span className="text-secondary font-semibold">{diagnostics.borderCss}</span>
+              <span className={`text-[10px] ${diagnostics.borderPass ? "text-on-surface-variant" : "text-error"}`}>{t("testbed.hairlineContrast")}: {diagnostics.borderRatio.toFixed(2)}:1 {diagnostics.borderPass ? "Pass" : "Fail"}</span>
             </div>
           </div>
         </div>

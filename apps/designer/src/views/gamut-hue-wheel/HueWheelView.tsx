@@ -6,7 +6,9 @@
  */
 import { useMemo, useState, useCallback, useRef } from "react";
 import type { V2Color } from "@cus/core";
-import { colorDesign, renderColor } from "@cus/color";
+import { colorDesign, renderColor, contrastRatio } from "@cus/color";
+import { exportTheme } from "@cus/export";
+import { saveAs } from "file-saver";
 import { useBrandStore } from "../../stores/brand-store";
 import { useThemeEngine } from "../../hooks/useThemeEngine";
 import { useGamutSupport } from "../../hooks/useGamutSupport";
@@ -18,6 +20,13 @@ import { PanelCard } from "../../shared/layout/PanelCard";
 import { SectionHeading } from "../../shared/layout/SectionHeading";
 import { GamutViewTabs } from "../../shell/GamutViewTabs";
 import { MaterialIcon } from "../../shared/icons/MaterialIcon";
+import {
+  realMaxChroma,
+  gamutMaxC,
+  isOklchInGamut,
+  deltaE2000Oklch,
+} from "../../lib/gamut-utils";
+import { getStatus } from "../contrast-matrix/ContrastMatrixView";
 
 /** 将 OKLCH 转为极坐标 SVG (cx, cy) — r = C * scale, θ = h° */
 function oklchToXY(_l: number, c: number, h: number | null, scale: number): { x: number; y: number } {
@@ -27,18 +36,15 @@ function oklchToXY(_l: number, c: number, h: number | null, scale: number): { x:
   return { x: r * Math.cos(rad), y: r * Math.sin(rad) };
 }
 
-/** 计算色域边界近似多边形（简化：在固定 L 下采样 h 并求 max C） */
+/** 计算色域边界多边形：在固定 L 下逐色相采样真实最大色度（sRGB / Display P3） */
 function gamutBoundary(l: number, gamut: "srgb" | "display-p3", steps = 72): { x: number; y: number }[] {
   const scale = 700;
-  const maxC = gamut === "display-p3" ? 0.37 : 0.27;
   const points: { x: number; y: number }[] = [];
   for (let i = 0; i <= steps; i++) {
     const h = (i / steps) * 360;
-    // 近似：在固定 L 和 h 下，找到色域内最大 C
-    const cAtH = maxC * Math.max(0, 1 - Math.abs(l - 0.5) * 2.5);
-    const clamped = Math.min(cAtH, maxC);
+    const c = realMaxChroma(l, h, gamut);
     const rad = ((h - 90) * Math.PI) / 180;
-    const r = clamped * scale;
+    const r = c * scale;
     points.push({ x: r * Math.cos(rad), y: r * Math.sin(rad) });
   }
   return points;
@@ -143,14 +149,22 @@ export default function HueWheelView() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [sliceL]);
 
-  // Sync Figma（模拟同步流程）
-  const handleSyncFigma = useCallback(() => {
+  // 导出 Figma Tokens（浏览器无法直连 Figma，交付可导入的 tokens JSON）
+  const handleExportFigma = useCallback(() => {
     setSyncingFigma(true);
-    setTimeout(() => {
+    try {
+      const modes = (["light", "dark"] as const).filter((m) => !!result.theme[m]);
+      const output = result.options?.output ?? { srgb: true, displayP3: true };
+      const source = exportTheme(result, "figma", { modes, output });
+      const blob = new Blob([source], { type: "application/json;charset=utf-8" });
+      saveAs(blob, `cus-figma-tokens-${result.brand.hex.replace("#", "")}.json`);
+      useUIStore.getState().setToast(t("hueWheel.figmaExported"));
+    } catch {
+      useUIStore.getState().setToast(t("hueWheel.figmaExportFail"));
+    } finally {
       setSyncingFigma(false);
-      useUIStore.getState().setToast(t("hueWheel.syncDone"));
-    }, 1200);
-  }, [t]);
+    }
+  }, [result, t]);
 
   // 色域边界
   const srgbBoundary = useMemo(() => gamutBoundary(sliceL, "srgb"), [sliceL]);
@@ -160,17 +174,15 @@ export default function HueWheelView() {
   const p3SmoothPath = useMemo(() => pointsToSmoothPath(p3Boundary), [p3Boundary]);
 
   const rec2020Boundary = useMemo(() => {
-    // Rec.2020 has a wider gamut than P3
+    // Rec.2020 无渲染空间，使用近似边界（已在 lib/gamut-utils 标注）
     const scale = 700;
-    const maxC = 0.42;
     const steps = 72;
     const points: { x: number; y: number }[] = [];
     for (let i = 0; i <= steps; i++) {
       const h = (i / steps) * 360;
-      const cAtH = maxC * Math.max(0, 1 - Math.abs(sliceL - 0.5) * 2.2);
-      const clamped = Math.min(cAtH, maxC);
+      const c = gamutMaxC(sliceL, h, "rec2020");
       const rad = ((h - 90) * Math.PI) / 180;
-      const r = clamped * scale;
+      const r = c * scale;
       points.push({ x: r * Math.cos(rad), y: r * Math.sin(rad) });
     }
     return points;
@@ -197,21 +209,57 @@ export default function HueWheelView() {
       });
   }, [allTokens]);
 
-  // Delta-E 向量：从 out-of-gamut token 到 sRGB 边界的投影
+  // Delta-E 向量：从 out-of-gamut token 到 sRGB 边界的投影（真实 maxChroma）
   const deltaEVectors = useMemo(() => {
     return tokens
-      .filter((t) => {
-        const inSlice = Math.abs(t.oklch.l - sliceL) < 0.08;
-        const srgbMaxC = 0.27 * Math.max(0, 1 - Math.abs(sliceL - 0.5) * 2.5);
-        return inSlice && t.oklch.c > srgbMaxC && t.oklch.h !== null;
+      .filter((tok) => {
+        const inSlice = Math.abs(tok.oklch.l - sliceL) < 0.08;
+        if (!inSlice || tok.oklch.h === null) return false;
+        return tok.oklch.c > realMaxChroma(sliceL, tok.oklch.h, "srgb");
       })
-      .map((t) => {
-        const pos = oklchToXY(t.oklch.l, t.oklch.c, t.oklch.h, scale);
-        const srgbMaxC = 0.27 * Math.max(0, 1 - Math.abs(sliceL - 0.5) * 2.5);
-        const clampedPos = oklchToXY(t.oklch.l, srgbMaxC, t.oklch.h, scale);
-        return { name: t.name, fromX: pos.x, fromY: pos.y, toX: clampedPos.x, toY: clampedPos.y };
+      .map((tok) => {
+        const pos = oklchToXY(tok.oklch.l, tok.oklch.c, tok.oklch.h!, scale);
+        const srgbMaxC = realMaxChroma(sliceL, tok.oklch.h!, "srgb");
+        const clampedPos = oklchToXY(tok.oklch.l, srgbMaxC, tok.oklch.h!, scale);
+        return { name: tok.name, fromX: pos.x, fromY: pos.y, toX: clampedPos.x, toY: clampedPos.y };
       });
   }, [tokens, sliceL, scale]);
+
+  // 选中 Token 的真实色域 / 色差 / 对比度指标
+  const selectedMetrics = useMemo(() => {
+    if (!selectedToken) return null;
+    const { oklch, color } = selectedToken;
+    const inSrgb = isOklchInGamut(oklch, "srgb");
+    const inP3 = isOklchInGamut(oklch, "display-p3");
+    const maxSrgb = realMaxChroma(oklch.l, oklch.h, "srgb");
+    const maxP3 = realMaxChroma(oklch.l, oklch.h, "display-p3");
+    const mapped: typeof oklch = { ...oklch, c: Math.min(oklch.c, maxSrgb) };
+    const deltaE = inSrgb ? 0 : deltaE2000Oklch(oklch, mapped);
+    const ratio = contrastRatio(renderColor(color, "srgb"), "#0f131c");
+    return { inSrgb, inP3, maxSrgb, maxP3, deltaE, ratio, status: getStatus(ratio), headroom: maxP3 - oklch.c };
+  }, [selectedToken]);
+
+  // 色相分布统计（四象限占比 + 环形标准差归一化）
+  const hueStats = useMemo(() => {
+    const hues = tokens.map((tok) => tok.oklch.h).filter((h): h is number => h !== null);
+    const total = hues.length || 1;
+    const quadrants = [0, 0, 0, 0];
+    let sumSin = 0;
+    let sumCos = 0;
+    for (const h of hues) {
+      quadrants[Math.min(3, Math.floor(h / 90))]++;
+      const rad = (h * Math.PI) / 180;
+      sumSin += Math.sin(rad);
+      sumCos += Math.cos(rad);
+    }
+    const resultant = Math.hypot(sumSin, sumCos) / total;
+    const circularStd = resultant > 0 ? Math.sqrt(-2 * Math.log(resultant)) : 0;
+    return {
+      pct: quadrants.map((q) => Math.round((q / total) * 100)),
+      cv: circularStd / Math.PI,
+      count: hues.length,
+    };
+  }, [tokens]);
 
   const spokes = hueSpokes();
 
@@ -328,14 +376,14 @@ export default function HueWheelView() {
                 </div>
                 <div className="flex items-center gap-2 font-code-value text-[11px]">
                   <span className="text-outline">Gamut:</span>
-                  {selectedToken ? (
+                  {selectedToken && selectedMetrics ? (
                     <>
                       <span className={`px-1 py-0.2 rounded ${
-                        selectedToken.oklch.c < 0.27 ? "bg-secondary-container/20 text-secondary" : "bg-tertiary-container/30 text-tertiary"
+                        selectedMetrics.inSrgb ? "bg-secondary-container/20 text-secondary" : "bg-tertiary-container/30 text-tertiary"
                       }`}>
-                        {selectedToken.oklch.c < 0.27 ? "In sRGB" : "In P3 [Wide]"}
+                        {selectedMetrics.inSrgb ? "In sRGB" : selectedMetrics.inP3 ? "In P3 [Wide]" : "Out of P3"}
                       </span>
-                      {selectedToken.oklch.c >= 0.27 && (
+                      {!selectedMetrics.inSrgb && (
                         <span className="px-1 py-0.2 rounded bg-tertiary-container/30 text-tertiary font-medium">{t("hueWheel.clampedSrgb")}</span>
                       )}
                     </>
@@ -640,20 +688,30 @@ export default function HueWheelView() {
                 <div className="bg-surface-container-high/60 p-space-sm rounded flex flex-col gap-1 font-code-value text-[11px]">
                   <div className="flex justify-between items-center">
                     <span className="text-outline">sRGB Fallback Vector:</span>
-                    <span className={`font-semibold ${selectedToken.oklch.c >= 0.27 ? "text-tertiary" : "text-secondary"}`}>
-                      {selectedToken.oklch.c >= 0.27 ? `ΔE: ${(selectedToken.oklch.c - 0.27).toFixed(2)} (Clamped)` : "ΔE: 0.00 (In Gamut)"}
+                    <span className={`font-semibold ${selectedMetrics && !selectedMetrics.inSrgb ? "text-tertiary" : "text-secondary"}`}>
+                      {selectedMetrics
+                        ? selectedMetrics.inSrgb
+                          ? "ΔE2000: 0.00 (In Gamut)"
+                          : `ΔE2000: ${selectedMetrics.deltaE.toFixed(2)} (Clamped)`
+                        : "—"}
                     </span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-outline">P3 Boundary Clearance:</span>
                     <span className="text-secondary font-semibold">
-                      {selectedToken.oklch.c < 0.37 ? `+${(0.37 - selectedToken.oklch.c).toFixed(3)} C Headroom` : "Exceeded"}
+                      {selectedMetrics
+                        ? selectedMetrics.headroom >= 0
+                          ? `+${selectedMetrics.headroom.toFixed(3)} C Headroom`
+                          : `${selectedMetrics.headroom.toFixed(3)} C Exceeded`
+                        : "—"}
                     </span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-outline">WCAG on Dark (#0f131c):</span>
                     <span className="text-secondary font-semibold">
-                      {(selectedToken.oklch.l > 0.5 ? "7.42:1" : "4.5:1") + (selectedToken.oklch.l > 0.35 ? " (AAA Pass)" : " (AA Pass)")}
+                      {selectedMetrics
+                        ? `${selectedMetrics.ratio.toFixed(2)}:1 (${selectedMetrics.status.toUpperCase()})`
+                        : "—"}
                     </span>
                   </div>
                 </div>
@@ -667,7 +725,7 @@ export default function HueWheelView() {
           <PanelCard level="low">
             <div className="flex items-center justify-between">
               <SectionHeading eyebrow="DISTRIBUTION" title={t("hueWheel.distribution")} />
-              <span className="font-code-value text-[11px] text-secondary">CV: 0.12 (Uniform)</span>
+              <span className="font-code-value text-[11px] text-secondary">CV: {hueStats.cv.toFixed(2)}</span>
             </div>
             <p className="font-label-sm text-label-sm text-on-surface-variant leading-relaxed">
               {t("hueWheel.distributionDesc")}
@@ -676,19 +734,22 @@ export default function HueWheelView() {
             <div className="flex flex-col gap-1.5 mt-2">
               <div className="flex items-center justify-between font-code-value text-[11px] text-outline">
                 <span>{t("hueWheel.quadrantDensity")}</span>
-                <span>H: 0° - 360°</span>
+                <span>{hueStats.count} tokens · H: 0° - 360°</span>
               </div>
-              <div className="grid grid-cols-4 gap-1 h-3 rounded overflow-hidden">
-                <div className="bg-error/80 h-full rounded-sm" title="Q1: Red-Yellow (0-90°)" />
-                <div className="bg-secondary h-full rounded-sm" title="Q2: Yellow-Green (90-180°)" />
-                <div className="bg-primary h-full rounded-sm" title="Q3: Cyan-Indigo (180-270°)" />
-                <div className="bg-tertiary-container h-full rounded-sm" title="Q4: Violet-Magenta (270-360°)" />
+              <div className="flex gap-1 h-3 rounded overflow-hidden">
+                {hueStats.pct.map((pct, idx) => (
+                  <div
+                    key={idx}
+                    className={`h-full rounded-sm ${["bg-error/80", "bg-secondary", "bg-primary", "bg-tertiary-container"][idx]}`}
+                    style={{ width: `${Math.max(pct, 2)}%` }}
+                    title={`Q${idx + 1}: ${pct}%`}
+                  />
+                ))}
               </div>
               <div className="flex justify-between font-code-value text-[10px] text-outline">
-                <span>Q1: 20%</span>
-                <span>Q2: 40%</span>
-                <span>Q3: 20%</span>
-                <span>Q4: 20%</span>
+                {hueStats.pct.map((pct, idx) => (
+                  <span key={idx}>Q{idx + 1}: {pct}%</span>
+                ))}
               </div>
             </div>
           </PanelCard>
@@ -699,21 +760,21 @@ export default function HueWheelView() {
             <div className="flex flex-col gap-2">
               {tokens
                 .filter((t) => Math.abs(t.oklch.l - sliceL) < 0.08)
-                .map((t) => {
-                  const inP3 = t.oklch.c < 0.37;
-                  const inSRGB = t.oklch.c < 0.27;
+                .map((tok) => {
+                  const inSRGB = isOklchInGamut(tok.oklch, "srgb");
+                  const inP3 = isOklchInGamut(tok.oklch, "display-p3");
                   return (
                     <button
-                      key={t.name}
+                      key={tok.name}
                       className={`flex items-center gap-space-md p-2 rounded-lg transition-colors text-left ${
-                        selectedToken?.name === t.name ? "bg-surface-container-high" : "bg-surface-container-lowest hover:bg-surface-container-high"
+                        selectedToken?.name === tok.name ? "bg-surface-container-high" : "bg-surface-container-lowest hover:bg-surface-container-high"
                       }`}
-                      onClick={() => setSelectedToken(t)}
+                      onClick={() => setSelectedToken(tok)}
                     >
-                      <div className="w-4 h-4 rounded-full shrink-0" style={{ background: renderColor(t.color, effectiveSpace) }} />
+                      <div className="w-4 h-4 rounded-full shrink-0" style={{ background: renderColor(tok.color, effectiveSpace) }} />
                       <div className="flex flex-col min-w-0 flex-1">
-                        <span className="font-label-sm text-label-sm text-on-surface font-medium truncate">{t.label ?? t.name}</span>
-                        <span className="font-code-value text-[10px] text-on-surface-variant">C:{t.oklch.c.toFixed(3)} | h:{t.oklch.h?.toFixed(1) ?? "—"}°</span>
+                        <span className="font-label-sm text-label-sm text-on-surface font-medium truncate">{tok.label ?? tok.name}</span>
+                        <span className="font-code-value text-[10px] text-on-surface-variant">C:{tok.oklch.c.toFixed(3)} | h:{tok.oklch.h?.toFixed(1) ?? "—"}°</span>
                       </div>
                       <span className={`px-1.5 py-0.5 rounded text-[10px] font-code-value font-medium ${
                         inSRGB ? "bg-secondary-container/20 text-secondary" : inP3 ? "bg-primary-container/20 text-primary" : "bg-error-container/20 text-error"
@@ -738,11 +799,11 @@ export default function HueWheelView() {
                     ? "bg-secondary text-on-secondary"
                     : "bg-primary text-on-primary hover:bg-primary-fixed-dim"
                 }`}
-                onClick={handleSyncFigma}
+                onClick={handleExportFigma}
                 disabled={syncingFigma}
               >
-                <MaterialIcon name={syncingFigma ? "hourglass_empty" : "sync"} size={15} className={syncingFigma ? "animate-spin" : ""} />
-                {syncingFigma ? t("hueWheel.syncing") : t("hueWheel.syncFigma")}
+                <MaterialIcon name={syncingFigma ? "hourglass_empty" : "download"} size={15} className={syncingFigma ? "animate-spin" : ""} />
+                {syncingFigma ? t("hueWheel.exporting") : t("hueWheel.exportFigma")}
               </button>
             </div>
           </PanelCard>

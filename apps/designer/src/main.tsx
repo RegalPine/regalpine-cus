@@ -14,6 +14,7 @@ import StyleProfileExplorerView from "./views/style-profile/StyleProfileExplorer
 import TestbedView from "./views/component-testbed/TestbedView";
 import SemanticSurfaceView from "./views/semantic-surface/SemanticSurfaceView";
 import ExportCenterView from "./views/export-center/ExportCenterView";
+import ColorLibraryView from "./views/color-library/ColorLibraryView";
 import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/tailwind.css";
@@ -39,6 +40,7 @@ const router = createBrowserRouter(
         { path: "/studio/testbed", element: <TestbedView /> },
         { path: "/studio/semantic", element: <SemanticSurfaceView /> },
         { path: "/studio/export", element: <ExportCenterView /> },
+        { path: "/studio/library", element: <ColorLibraryView /> },
       ],
     },
   ],

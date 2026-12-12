@@ -5,7 +5,7 @@
  *   const t = useT();
  *   t("brand.title")  // → "品牌色彩与感知参数" 或 "Brand Color & Perception"
  *
- * 支持模板替换：
+ * 支持模板替换（`{name}` 与 `{{name}}` 两种写法均可，同一占位符多处生效）：
  *   t("export.downloaded", { format: "CSS" })
  */
 import { useCallback } from "react";
@@ -20,7 +20,10 @@ export function useT() {
       let text: string = translations[locale]?.[key] ?? translations["en-US"]?.[key] ?? key;
       if (params) {
         for (const [k, v] of Object.entries(params)) {
-          text = text.replace(`{${k}}`, String(v));
+          // 先替换 {{k}} 再替换 {k}，避免 "{kk}" 被 "{k}" 的部分匹配破坏。
+          text = text
+            .replace(new RegExp(`\\{\\{${k}\\}\\}`, "g"), String(v))
+            .replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
         }
       }
       return text;

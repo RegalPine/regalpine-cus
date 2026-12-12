@@ -5,8 +5,8 @@
  * 布局：7col 表面层级可视化 + 5col 语义角色映射表 + 代码预览。
  */
 import { useCallback, useMemo, useState } from "react";
-import { colorDesign, renderColor, contrastRatio } from "@cus/color";
-import type { V2Color } from "@cus/core";
+import { colorDesign, renderColor, contrastRatio, createOklchColor } from "@cus/color";
+import type { V2Color, ThemeMode } from "@cus/core";
 import { SEMANTIC_ROLES } from "@cus/core";
 import { useBrandStore } from "../../stores/brand-store";
 import { useUIStore } from "../../stores/ui-store";
@@ -16,6 +16,7 @@ import { usePersistence } from "../../hooks/usePersistence";
 import { PanelCard } from "../../shared/layout/PanelCard";
 import { MaterialIcon } from "../../shared/icons/MaterialIcon";
 import { useT } from "../../i18n";
+import { resolveTokenColor } from "../../lib/analysis-utils";
 
 /* ──────────────────────────── Types ──────────────────────────── */
 
@@ -105,17 +106,6 @@ export default function SemanticSurfaceView() {
     useUIStore.getState().setToast(msg);
   }, []);
 
-  // 自动重算语义绑定（模拟加载 + 微调参数）
-  const handleAutoRecalc = useCallback(() => {
-    setRecalculating(true);
-    setTimeout(() => {
-      // 微调 hoverDeltaL 模拟重算结果
-      setHoverDeltaL((prev) => Math.max(0.03, Math.min(0.08, prev + (Math.random() - 0.5) * 0.01)));
-      setRecalculating(false);
-      showToast(t("semantic.recalcDone"));
-    }, 800);
-  }, [showToast, t]);
-
   // ─── 5 Surface Tiers ───
   const surfaceTiers = useMemo((): SurfaceTier[] => {
     // 使用 dark 调色板（设计参考为暗色主题），fallback 到 light 调色板
@@ -189,14 +179,18 @@ export default function SemanticSurfaceView() {
     }).filter(Boolean) as SemanticRoleInfo[];
   }, [result, effectiveSpace, surfaceTiers]);
 
-  // ─── Contrast Pairs ───
+  // ─── Contrast Pairs（全部取自真实语义令牌，无硬编码色值） ───
   const contrastPairs = useMemo((): ContrastPair[] => {
-    const surfaceHex = surfaceTiers[0]?.hex ?? "#0a0e16";
+    const mode: ThemeMode = result.theme.dark ? "dark" : "light";
+    const hexOf = (id: string, fallback: string): string => {
+      const color = resolveTokenColor(result, mode, id);
+      return color ? renderColor(color, "srgb") : fallback;
+    };
     const pairs: { label: string; fg: string; bg: string }[] = [
-      { label: "On-Success → Surface", fg: "#003824", bg: semanticRoles.find((r) => r.role === "success")?.hex ?? "#4edea3" },
-      { label: "On-Warning → Surface", fg: "#4f2500", bg: semanticRoles.find((r) => r.role === "warning")?.hex ?? "#ffb783" },
-      { label: "On-Error → Surface", fg: "#690005", bg: semanticRoles.find((r) => r.role === "danger")?.hex ?? "#ffb4ab" },
-      { label: "Primary Text → Canvas", fg: "#dfe2ee", bg: surfaceHex },
+      { label: "On-Success → Success", fg: hexOf("feedback.success.foreground", "#003824"), bg: hexOf("feedback.success.base", "#4edea3") },
+      { label: "On-Warning → Warning", fg: hexOf("feedback.warning.foreground", "#4f2500"), bg: hexOf("feedback.warning.base", "#ffb783") },
+      { label: "On-Danger → Danger", fg: hexOf("feedback.danger.foreground", "#690005"), bg: hexOf("feedback.danger.base", "#ffb4ab") },
+      { label: "Text Primary → Surface", fg: hexOf("text.primary", "#dfe2ee"), bg: hexOf("surface.default", surfaceTiers[0]?.hex ?? "#0a0e16") },
     ];
     return pairs.map((p) => {
       let ratio: number;
@@ -207,7 +201,70 @@ export default function SemanticSurfaceView() {
       }
       return { ...p, ratio, passAAA: ratio >= 7 };
     });
-  }, [semanticRoles, surfaceTiers]);
+  }, [result, surfaceTiers]);
+
+  // ─── Focus Ring（真实 focus.ring 令牌 + 对 L2 表面的非文本对比度） ───
+  const focusRingInfo = useMemo(() => {
+    const mode: ThemeMode = result.theme.dark ? "dark" : "light";
+    const ring = resolveTokenColor(result, mode, "focus.ring");
+    const design = ring ? colorDesign(ring) : null;
+    const hex = ring ? renderColor(ring, "srgb") : "#7c9cff";
+    const surfaceHex = surfaceTiers[2]?.hex ?? "#1c2028";
+    let ratio = 0;
+    try {
+      ratio = contrastRatio(hex, surfaceHex);
+    } catch {
+      ratio = 0;
+    }
+    return {
+      css: design ? `oklch(${design.l.toFixed(2)} ${design.c.toFixed(3)} ${design.h?.toFixed(1) ?? "0"})` : hex,
+      hex,
+      ratio,
+      pass: ratio >= 3,
+    };
+  }, [result, surfaceTiers]);
+
+  // ─── 自动重算：确定性求解 hover ΔL（无随机 / 无延时） ───
+  // 在 [0.01, 0.10] 步长 0.005 内自大到小扫描，取「hover 表面仍满足 AA 4.5:1」的最大 ΔL；
+  // 若全部不满足，则回退到对比度最高的 ΔL。
+  const handleAutoRecalc = useCallback(() => {
+    setRecalculating(true);
+    try {
+      const base = surfaceTiers[2] ?? surfaceTiers[0];
+      if (!base) return;
+      const mode: ThemeMode = result.theme.dark ? "dark" : "light";
+      const ink = resolveTokenColor(result, mode, "text.primary");
+      const inkHex = ink ? renderColor(ink, "srgb") : "#ffffff";
+      let best = 0.01;
+      let bestRatio = 0;
+      for (let d = 0.1; d >= 0.01 - 1e-9; d -= 0.005) {
+        const hover = createOklchColor({
+          l: Math.min(1, base.oklch.l + d),
+          c: base.oklch.c,
+          h: base.oklch.h,
+        });
+        let ratio = 0;
+        try {
+          ratio = contrastRatio(inkHex, renderColor(hover, "srgb"));
+        } catch {
+          ratio = 0;
+        }
+        if (ratio > bestRatio) {
+          bestRatio = ratio;
+          best = d;
+        }
+        if (ratio >= 4.5) {
+          best = d;
+          bestRatio = ratio;
+          break;
+        }
+      }
+      setHoverDeltaL(Number(best.toFixed(3)));
+      showToast(`${t("semantic.recalcDone")} · ΔL +${best.toFixed(3)} · ${bestRatio.toFixed(2)}:1`);
+    } finally {
+      setRecalculating(false);
+    }
+  }, [surfaceTiers, result, showToast, t]);
 
   // ─── Code Snippets ───
   const cssSnippet = useMemo(() => {
@@ -243,7 +300,7 @@ ${roleLines}
     const roles = semanticRoles
       .map(
         (r) =>
-          `    "${r.role}": { "target": "${r.hex}", "lcScore": ${(r.contrastRatio * 10).toFixed(1)}, "strategy": "${r.defaultStrategy.toLowerCase().split(" ")[0]}" }`,
+          `    "${r.role}": { "target": "${r.hex}", "contrastRatio": ${r.contrastRatio.toFixed(2)}, "strategy": "${r.defaultStrategy.toLowerCase().split(" ")[0]}" }`,
       )
       .join(",\n");
     return `{
@@ -515,9 +572,9 @@ ${roles}
                 stateLabel=":focus-visible"
                 stateColor="text-secondary"
                 rows={[
-                  { label: t("semantic.ringColor"), value: `oklch(0.68 0.22 265.4)`, valueColor: "text-primary" },
+                  { label: t("semantic.ringColor"), value: `${focusRingInfo.css} · ${focusRingInfo.hex}`, valueColor: "text-primary" },
                   { label: t("semantic.offsetWidth"), value: `${focusRingOffset}px Ring / ${focusRingOffset}px Offset`, valueColor: "text-on-surface" },
-                  { label: t("semantic.apcaGapScore"), value: `Lc +78.4 (Exceeds AA)`, valueColor: "text-secondary" },
+                  { label: t("semantic.apcaGapScore"), value: `${focusRingInfo.ratio.toFixed(2)}:1 ${focusRingInfo.pass ? "AA (non-text)" : "FAIL"}`, valueColor: focusRingInfo.pass ? "text-secondary" : "text-error" },
                 ]}
                 previewLabel={t("semantic.tabToFocus")}
                 previewFocusRing={focusRingOffset}
@@ -659,7 +716,7 @@ ${roles}
                         </span>
                       </div>
                       <span className={`font-code-value text-code-value text-[11px] font-semibold ${role.passAAA ? "text-secondary" : role.passAA ? "text-primary" : "text-error"}`}>
-                        Lc +{(role.contrastRatio * 10).toFixed(1)} {role.passAAA ? "Pass" : role.passAA ? "AA" : "FAIL"}
+                        {role.contrastRatio.toFixed(2)}:1 {role.passAAA ? "AAA" : role.passAA ? "AA" : "FAIL"}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-space-xs font-code-value text-code-value text-[11px] text-on-surface-variant bg-surface-container-lowest p-space-sm rounded">

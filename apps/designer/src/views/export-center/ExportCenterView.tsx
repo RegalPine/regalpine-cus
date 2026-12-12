@@ -2,27 +2,30 @@
  * ExportCenterView — 多端多格式导出工件中心。
  * 左栏：格式选择器 + 色域策略 + Monorepo 流向图 + CI/CD 面板
  * 右栏：多文件 Tab 代码检查器
- * 底部：CI/CD 校验 + CLI 终端模拟
+ * 底部：CI/CD 校验 + 实时导出日志终端
  */
 import { useMemo, useState, useCallback } from "react";
 import JSZip from "jszip";
 import { saveAs } from "file-saver";
 import type { ThemeMode } from "@cus/core";
-import { exportTheme, type ExportFormat } from "@cus/export";
+import { exportTheme, type ExportFormat, type ExportOptions } from "@cus/export";
 import { useBrandStore } from "../../stores/brand-store";
 import { useUIStore } from "../../stores/ui-store";
 import { useThemeEngine } from "../../hooks/useThemeEngine";
 import { usePersistence } from "../../hooks/usePersistence";
 import { useThemeExport } from "../../hooks/useThemeExport";
-import { PanelCard } from "../../shared/layout/PanelCard";
+import { useTokenList } from "../../hooks/useTokenList";
+import { isColorInGamut } from "../../lib/gamut-utils";
+import { packageVersion } from "../../data/monorepo-packages";
 import { MaterialIcon } from "../../shared/icons/MaterialIcon";
 import { useT } from "../../i18n";
+import { PanelCard } from "../../shared/layout/PanelCard";
 import { FormatSelector, ALL_FORMATS } from "./FormatSelector";
 import { ArtifactInspector } from "./ArtifactInspector";
 import { GamutStrategyPanel, type GamutPolicy, type NamingConvention } from "./GamutStrategyPanel";
 import { MonorepoFlow } from "./MonorepoFlow";
 import { CICDPanel } from "./CICDPanel";
-import { TerminalMockup } from "./TerminalMockup";
+import { ExportConsole } from "./ExportConsole";
 
 const FILE_NAMES: Record<string, string> = {
   css: "tokens.css",
@@ -31,6 +34,14 @@ const FILE_NAMES: Record<string, string> = {
   figma: "figma-tokens.json",
   ts: "theme.d.ts",
 };
+
+/** 推送目标：仓库内真实存在的包目录（浏览器无法写盘，产物为同构目录树 ZIP）。 */
+const MONOREPO_TARGETS: { name: string; path: string }[] = [
+  { name: "@cus/palette-engine", path: "packages/palette-engine" },
+  { name: "@cus/theme-schema", path: "packages/theme-schema" },
+  { name: "@cus/validation", path: "packages/validation" },
+  { name: "@cus/export", path: "packages/export" },
+];
 
 export default function ExportCenterView() {
   const t = useT();
@@ -52,37 +63,56 @@ export default function ExportCenterView() {
   const [schemaValidation, setSchemaValidation] = useState(true);
 
   const { downloadFullPackage } = useThemeExport(result, t, namingConvention, gamutPolicy, treeShaking, schemaValidation);
-  
+
+  /** 统一的导出选项，保证预览 / 下载 / 推送 / CI 产物使用同一套策略。 */
+  const exportOptions = useMemo<ExportOptions>(
+    () => ({ modes, output, namingConvention, gamutPolicy, treeShaking, schemaValidation }),
+    [modes, output, namingConvention, gamutPolicy, treeShaking, schemaValidation],
+  );
+
   // Monorepo push state
   const [pushingMonorepo, setPushingMonorepo] = useState(false);
   const [pushProgress, setPushProgress] = useState<{ current: number; total: number; package: string } | null>(null);
 
-  // P3 coverage calculation
-  const p3Coverage = useMemo(() => {
-    const c = result.palette.primary["500"]?.lch.c ?? 0;
-    if (c < 0.27) return 100;
-    if (c < 0.37) return 78;
-    return 55;
-  }, [result.palette.primary]);
+  // 色域覆盖：逐 Token 用真实 maxChroma 判定是否落在 sRGB / Display P3 内
+  const allTokens = useTokenList(result, "all");
+  const gamutStats = useMemo(() => {
+    const total = allTokens.length;
+    if (total === 0) return { total: 0, inSrgb: 0, inP3: 0, srgbCoverage: 0, p3Coverage: 0, outOfSrgb: 0 };
+    let inSrgb = 0;
+    let inP3 = 0;
+    for (const tok of allTokens) {
+      if (isColorInGamut(tok.color, "srgb")) inSrgb++;
+      if (isColorInGamut(tok.color, "display-p3")) inP3++;
+    }
+    return {
+      total,
+      inSrgb,
+      inP3,
+      srgbCoverage: Math.round((inSrgb / total) * 100),
+      p3Coverage: Math.round((inP3 / total) * 100),
+      outOfSrgb: total - inSrgb,
+    };
+  }, [allTokens]);
 
-  const p3HuesCalibrated = useMemo(() => {
-    const total = 40;
-    const calibrated = Math.round((p3Coverage / 100) * total);
-    return `${calibrated} of ${total} hues calibrated`;
-  }, [p3Coverage]);
+  const p3Coverage = gamutStats.p3Coverage;
+  const p3HuesCalibrated = useMemo(
+    () => t("exportCenter.p3Tokens", { inGamut: gamutStats.inP3, total: gamutStats.total }),
+    [gamutStats, t],
+  );
 
   // Generate all format sources for the inspector tabs
   const allSources = useMemo(() => {
     const sources: Record<string, string> = {};
     for (const f of ALL_FORMATS) {
       try {
-        sources[f.value] = exportTheme(result, f.value as ExportFormat, { modes, output, namingConvention, gamutPolicy, treeShaking, schemaValidation });
+        sources[f.value] = exportTheme(result, f.value as ExportFormat, exportOptions);
       } catch {
         sources[f.value] = `/* ${t("exportCenter.exportFail")} */`;
       }
     }
     return sources;
-  }, [result, modes, output, namingConvention, gamutPolicy, treeShaking, schemaValidation, t]);
+  }, [result, exportOptions, t]);
 
   // Build artifact files for the inspector
   const artifactFiles = useMemo(
@@ -111,58 +141,63 @@ export default function ExportCenterView() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       useUIStore.getState().setToast(`${t("exportCenter.downloaded")} ${target.toUpperCase()}`);
     },
-    [format, allSources],
+    [format, allSources, t],
   );
 
   const downloadAll = downloadFullPackage;
 
   const pushMonorepo = useCallback(async () => {
     setPushingMonorepo(true);
-    const packages = [
-      { name: "@cus/palette-engine", path: "packages/palette-engine" },
-      { name: "@cus/theme-schema", path: "packages/theme-schema" },
-      { name: "@cus/validation", path: "packages/validation" },
-      { name: "apps/designer", path: "apps/designer" },
-    ];
-    
     const zip = new JSZip();
-    const total = packages.length;
-    
-    // 模拟推送进度
-    for (let i = 0; i < packages.length; i++) {
-      const pkg = packages[i];
+    const total = MONOREPO_TARGETS.length;
+    let done = 0;
+    let failed = 0;
+
+    for (let i = 0; i < total; i++) {
+      const pkg = MONOREPO_TARGETS[i];
       setPushProgress({ current: i + 1, total, package: pkg.name });
-      
-      // 生成该包需要的文件
       try {
-        const cssSource = exportTheme(result, "css", { modes, output, namingConvention, gamutPolicy, treeShaking, schemaValidation });
-        const jsonSource = exportTheme(result, "json", { modes, output, namingConvention, gamutPolicy, treeShaking, schemaValidation });
-        
-        // 添加到 ZIP，模拟推送到包目录
-        zip.file(`${pkg.path}/tokens.css`, cssSource);
-        zip.file(`${pkg.path}/theme.json`, jsonSource);
-        zip.file(`${pkg.path}/package.json`, JSON.stringify({
-          name: pkg.name,
-          version: "1.0.0",
-          description: `CUS Theme tokens for ${pkg.name}`,
-          generated: new Date().toISOString(),
-        }, null, 2));
-        
-        // 模拟网络延迟
-        await new Promise(resolve => setTimeout(resolve, 400));
+        // 写入各包目录下的 theme/ 子目录，避免覆盖包自身的 package.json
+        zip.file(`${pkg.path}/theme/tokens.css`, exportTheme(result, "css", exportOptions));
+        zip.file(`${pkg.path}/theme/theme.json`, exportTheme(result, "json", exportOptions));
+        zip.file(
+          `${pkg.path}/theme/tokens.meta.json`,
+          JSON.stringify(
+            {
+              name: pkg.name,
+              version: packageVersion(pkg.name),
+              generated: new Date().toISOString(),
+              brand: result.brand.hex,
+              options: exportOptions,
+            },
+            null,
+            2,
+          ),
+        );
+        done++;
       } catch {
-        // 跳过失败的包
+        failed++;
       }
     }
-    
-    // 生成并下载推送包
+
+    if (done === 0) {
+      setPushingMonorepo(false);
+      setPushProgress(null);
+      useUIStore.getState().setToast(t("exportCenter.pushNone"));
+      return;
+    }
+
     const blob = await zip.generateAsync({ type: "blob" });
     saveAs(blob, `cus-monorepo-push-${result.brand.hex.replace("#", "")}.zip`);
-    
+
     setPushingMonorepo(false);
     setPushProgress(null);
-    useUIStore.getState().setToast(t("exportCenter.pushSuccess"));
-  }, [result, modes, output, t]);
+    useUIStore.getState().setToast(
+      failed > 0
+        ? t("exportCenter.pushPartial", { done, failed, total })
+        : t("exportCenter.pushSuccess", { count: done }),
+    );
+  }, [result, exportOptions, t]);
 
   const generateCICD = useCallback(async () => {
     const zip = new JSZip();
@@ -195,25 +230,25 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       
-      - name: Validate Theme Schema
-        run: pnpm validate:theme
+      - name: Typecheck
+        run: pnpm typecheck
       
-      - name: Build Tokens
-        run: pnpm build:tokens
+      - name: Unit & Golden Tests
+        run: pnpm test
       
-      - name: Run WCAG Contrast Checks
-        run: pnpm test:contrast
+      - name: Build Packages
+        run: pnpm build:packages
       
-      - name: Generate Color Space Reports
-        run: pnpm report:gamut
+      - name: Build Designer
+        run: pnpm build
       
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: theme-tokens
           path: |
-            dist/tokens/
-            reports/
+            dist/
+            packages/theme/
           retention-days: 30
 `;
     
@@ -221,14 +256,13 @@ jobs:
     const gitlabCI = `stages:
   - validate
   - build
-  - test
-  - deploy
 
 validate-theme:
   stage: validate
   script:
     - pnpm install --frozen-lockfile
-    - pnpm validate:theme
+    - pnpm typecheck
+    - pnpm test
   only:
     changes:
       - packages/theme/**/*
@@ -236,38 +270,36 @@ validate-theme:
 build-tokens:
   stage: build
   script:
-    - pnpm build:tokens
+    - pnpm build:packages
+    - pnpm build
   artifacts:
     paths:
-      - dist/tokens/
+      - dist/
     expire_in: 30 days
-
-test-contrast:
-  stage: test
-  script:
-    - pnpm test:contrast
-  coverage: /\\d+\\.\\d+%/
 `;
     
-    // 生成 package.json 脚本
-    const packageScripts = {
-      scripts: {
-        "validate:theme": "cus-cli validate --strict",
-        "build:tokens": "cus-cli build --gamut p3 --format css,tailwind,json",
-        "test:contrast": "cus-cli test --wcag aaa --apca 75",
-        "report:gamut": "cus-cli report --format html",
-      }
+    // 主题快照：写入真实校验计数与导出参数，供 CI 断言比对
+    const snapshot = {
+      generated: new Date().toISOString(),
+      brand: result.brand.hex,
+      exportOptions,
+      validation: {
+        status: result.validation.status,
+        counts: result.validation.counts,
+        gamut: result.validation.gamut,
+      },
+      gamutCoverage: gamutStats,
     };
     
     zip.file(".github/workflows/tokens.yml", githubWorkflow);
     zip.file(".gitlab-ci.yml", gitlabCI);
-    zip.file("ci-package-scripts.json", JSON.stringify(packageScripts, null, 2));
-    zip.file("README.md", `# CI/CD Configuration\n\nGenerated: ${new Date().toISOString()}\nBrand: ${result.brand.hex}\n\n## Files Included\n- \`.github/workflows/tokens.yml\`: GitHub Actions workflow\n- \`.gitlab-ci.yml\`: GitLab CI configuration\n- \`ci-package-scripts.json\`: Package.json scripts\n\n## Usage\n1. Copy workflow files to your repository\n2. Merge scripts into package.json\n3. Push to trigger automated pipeline\n`);
+    zip.file("theme-snapshot.json", JSON.stringify(snapshot, null, 2));
+    zip.file("README.md", `# CI/CD Configuration\n\nGenerated: ${new Date().toISOString()}\nBrand: ${result.brand.hex}\n\n## Files Included\n- \`.github/workflows/tokens.yml\`: GitHub Actions workflow\n- \`.gitlab-ci.yml\`: GitLab CI configuration\n- \`theme-snapshot.json\`: validation counts + export options for this theme\n\n## Pipeline Steps (real repo scripts)\n1. \`pnpm install --frozen-lockfile\`\n2. \`pnpm typecheck\`\n3. \`pnpm test\`\n4. \`pnpm build:packages\`\n5. \`pnpm build\`\n\n## Usage\n1. Copy workflow files to your repository\n2. Compare \`theme-snapshot.json\` against CI output to detect drift\n3. Push to trigger the automated pipeline\n`);
     
     const blob = await zip.generateAsync({ type: "blob" });
     saveAs(blob, `cus-cicd-config-${result.brand.hex.replace("#", "")}.zip`);
     useUIStore.getState().setToast(t("exportCenter.cicdSuccess"));
-  }, [result.brand.hex, t]);
+  }, [result, exportOptions, gamutStats, t]);
 
   return (
     <div className="flex flex-col w-full">
@@ -285,26 +317,44 @@ test-contrast:
                 {t("exportCenter.title")}
               </h1>
               <span className="hidden md:inline px-space-xs py-0.5 rounded bg-surface-container-highest text-secondary font-code-value text-body-sm">
-                @cus/export v2.1.0
+                @cus/export v{packageVersion("@cus/export")}
               </span>
               <span className="hidden sm:inline-flex items-center gap-1 px-space-sm py-0.5 rounded bg-surface-container-high text-on-surface-variant font-code-value text-code-value">
-                <span className="w-1.5 h-1.5 rounded-full bg-secondary animate-pulse" />
-                Pipeline: Ready
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    result.validation.status === "FAIL" ? "bg-error" : result.validation.status === "WARN" ? "bg-primary" : "bg-secondary animate-pulse"
+                  }`}
+                />
+                {result.validation.status === "PASS"
+                  ? t("exportCenter.pipelineReady")
+                  : result.validation.status === "WARN"
+                    ? t("exportCenter.pipelineWarn")
+                    : t("exportCenter.pipelineBlocked")}
               </span>
             </div>
             {/* Info badges */}
             <div className="flex flex-wrap items-center gap-space-sm pt-space-xs">
               <div className="inline-flex items-center gap-1.5 px-space-sm py-0.5 rounded bg-surface-container text-on-surface font-label-sm text-label-sm shadow-sm">
                 <MaterialIcon name="sync_alt" size={14} className="text-primary" />
-                <span>Multi-Format Sync: {ALL_FORMATS.length} Targets</span>
+                <span>{t("exportCenter.multiFormatSync", { count: ALL_FORMATS.length })}</span>
               </div>
               <div className="inline-flex items-center gap-1.5 px-space-sm py-0.5 rounded bg-surface-container text-secondary font-label-sm text-label-sm shadow-sm">
                 <MaterialIcon name="display_settings" size={14} />
-                <span>Color Space: sRGB + Display P3 Dual-Build</span>
+                <span>
+                  {t("exportCenter.colorSpaceBadge", {
+                    spaces: [output.srgb && "sRGB", output.displayP3 && "Display P3"].filter(Boolean).join(" + ") || t("exportCenter.colorSpaceNone"),
+                  })}
+                </span>
               </div>
               <div className="inline-flex items-center gap-1.5 px-space-sm py-0.5 rounded bg-surface-container text-primary font-label-sm text-label-sm shadow-sm">
                 <MaterialIcon name="verified" size={14} />
-                <span>Validation: Strict JSON-Schema</span>
+                <span>
+                  {t("exportCenter.validationBadge", {
+                    schema: schemaValidation ? t("exportCenter.validationStrict") : t("exportCenter.validationOff"),
+                    pass: result.validation.counts.PASS,
+                    total: result.validation.results.length,
+                  })}
+                </span>
               </div>
             </div>
           </div>
@@ -377,6 +427,9 @@ test-contrast:
               onSchemaValidationChange={setSchemaValidation}
               p3Coverage={p3Coverage}
               p3HuesCalibrated={p3HuesCalibrated}
+              srgbCoverage={gamutStats.srgbCoverage}
+              outOfSrgb={gamutStats.outOfSrgb}
+              p3Active={!!output.displayP3}
             />
           </PanelCard>
         </div>
@@ -425,12 +478,12 @@ test-contrast:
               GitHub Actions
             </span>
           </div>
-          <CICDPanel />
+          <CICDPanel result={result} />
         </div>
 
-        {/* Terminal Mockup */}
+        {/* Export Console：实时产物日志 */}
         <div className="lg:col-span-7">
-          <TerminalMockup />
+          <ExportConsole result={result} files={artifactFiles} options={exportOptions} gamut={gamutStats} />
         </div>
       </div>
     </div>

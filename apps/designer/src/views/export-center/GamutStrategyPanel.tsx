@@ -4,21 +4,22 @@
  */
 import { MaterialIcon } from "../../shared/icons/MaterialIcon";
 import { useT } from "../../i18n";
+import type { TranslationKey } from "../../i18n";
 
 export type GamutPolicy = "dual-p3-srgb" | "srgb-strict" | "display-p3-only";
 export type NamingConvention = "kebab-case" | "camelCase" | "dtcg-dot" | "scss-variable";
 
-const GAMUT_OPTIONS: { value: GamutPolicy; label: string; badge: string; badgeColor: string }[] = [
-  { value: "dual-p3-srgb", label: "Dual-Profile (P3 with sRGB fallback)", badge: "Recommended", badgeColor: "text-secondary" },
-  { value: "srgb-strict", label: "sRGB Strict (Gamma 2.2 Clamped)", badge: "Legacy", badgeColor: "text-outline" },
-  { value: "display-p3-only", label: "Display P3 Only (High Gamut Screens)", badge: "DCI-P3", badgeColor: "text-tertiary" },
+const GAMUT_OPTIONS: { value: GamutPolicy; labelKey: TranslationKey; badgeKey: TranslationKey; badgeColor: string }[] = [
+  { value: "dual-p3-srgb", labelKey: "exportCenter.gamutDual", badgeKey: "exportCenter.gamutRecommended", badgeColor: "text-secondary" },
+  { value: "srgb-strict", labelKey: "exportCenter.gamutSrgb", badgeKey: "exportCenter.gamutLegacy", badgeColor: "text-outline" },
+  { value: "display-p3-only", labelKey: "exportCenter.gamutP3", badgeKey: "exportCenter.gamutDCIP3", badgeColor: "text-tertiary" },
 ];
 
-const NAMING_OPTIONS: { value: NamingConvention; label: string }[] = [
-  { value: "kebab-case", label: "Kebab-case (--cus-color-primary-500)" },
-  { value: "camelCase", label: "CamelCase (cusColorPrimary500)" },
-  { value: "dtcg-dot", label: "DTCG Dot Notation (cus.color.primary.500)" },
-  { value: "scss-variable", label: "SCSS Variable ($cus-color-primary-500)" },
+const NAMING_OPTIONS: { value: NamingConvention; labelKey: TranslationKey; sample: string }[] = [
+  { value: "kebab-case", labelKey: "exportCenter.namingKebab", sample: "--cus-color-primary-500" },
+  { value: "camelCase", labelKey: "exportCenter.namingCamel", sample: "cusColorPrimary500" },
+  { value: "dtcg-dot", labelKey: "exportCenter.namingDtcg", sample: "cus.color.primary.500" },
+  { value: "scss-variable", labelKey: "exportCenter.namingScss", sample: "$cus-color-primary-500" },
 ];
 
 interface GamutStrategyPanelProps {
@@ -32,6 +33,9 @@ interface GamutStrategyPanelProps {
   onSchemaValidationChange: (v: boolean) => void;
   p3Coverage: number;
   p3HuesCalibrated: string;
+  srgbCoverage: number;
+  outOfSrgb: number;
+  p3Active: boolean;
 }
 
 export function GamutStrategyPanel({
@@ -45,6 +49,9 @@ export function GamutStrategyPanel({
   onSchemaValidationChange,
   p3Coverage,
   p3HuesCalibrated,
+  srgbCoverage,
+  outOfSrgb,
+  p3Active,
 }: GamutStrategyPanelProps) {
   const t = useT();
   const circumference = 2 * Math.PI * 16;
@@ -59,8 +66,8 @@ export function GamutStrategyPanel({
           <h3 className="font-headline-sm text-headline-sm text-on-surface">{t("exportCenter.colorSpace")}</h3>
         </div>
         <span className="font-label-sm text-label-sm text-secondary flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
-          {t("exportCenter.p3EngineActive")}
+          <span className={`w-1.5 h-1.5 rounded-full ${p3Active ? "bg-secondary" : "bg-outline"}`} />
+          {p3Active ? t("exportCenter.p3EngineActive") : t("exportCenter.p3EngineIdle")}
         </span>
       </div>
 
@@ -85,10 +92,10 @@ export function GamutStrategyPanel({
                   onChange={() => onGamutPolicyChange(opt.value)}
                   className="accent-primary w-4 h-4"
                 />
-                <span className="font-body-lg text-body-lg text-on-surface font-medium">{opt.label}</span>
+                <span className="font-body-lg text-body-lg text-on-surface font-medium">{t(opt.labelKey)}</span>
               </div>
               <span className={`font-code-value text-code-value text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest ${opt.badgeColor}`}>
-                {opt.badge}
+                {t(opt.badgeKey)}
               </span>
             </label>
           ))}
@@ -105,7 +112,7 @@ export function GamutStrategyPanel({
             className="w-full bg-surface-container text-on-surface font-code-value text-code-value px-space-md py-2 rounded-lg appearance-none cursor-pointer focus:outline-none focus:bg-surface-container-high"
           >
             {NAMING_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
+              <option key={opt.value} value={opt.value}>{`${t(opt.labelKey)} (${opt.sample})`}</option>
             ))}
           </select>
           <MaterialIcon name="expand_more" size={18} className="absolute right-3 top-2.5 pointer-events-none text-on-surface-variant" />
@@ -188,7 +195,15 @@ export function GamutStrategyPanel({
             <span className="font-code-value text-code-value text-on-surface-variant">{p3HuesCalibrated}</span>
           </div>
         </div>
-        <span className="font-code-value text-code-value text-secondary px-2 py-0.5 rounded bg-secondary-container/20">{t("exportCenter.p3Optimal")}</span>
+        <span
+          className={`font-code-value text-code-value px-2 py-0.5 rounded ${
+            outOfSrgb > 0 ? "text-secondary bg-secondary-container/20" : "text-on-surface-variant bg-surface-container-highest"
+          }`}
+        >
+          {outOfSrgb > 0
+            ? t("exportCenter.p3Gain", { n: outOfSrgb })
+            : t("exportCenter.p3NoGain", { srgb: srgbCoverage })}
+        </span>
       </div>
     </div>
   );

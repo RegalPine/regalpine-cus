@@ -17,7 +17,7 @@
  * - Gamut Probe Crosshair
  * - 视图控制按钮
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { OKLCH, RGBSpace, V2Color, GeneratedTheme } from "@cus/core";
 import {
   colorDesign,
@@ -25,9 +25,12 @@ import {
   renderColor,
   oklchToOklab,
   mapOklchToGamut,
+  createOklchColor,
 } from "@cus/color";
 import { ColorSpace3D } from "./ColorSpace3D";
 import { useT } from "../i18n";
+import { useUIStore } from "../stores/ui-store";
+import { renderedOklch, deltaE2000Oklch, type MappingStrategy } from "../lib/gamut-utils";
 
 type Point3 = [number, number, number];
 type WorkSpace = "oklab" | "oklch";
@@ -65,10 +68,14 @@ function buildBoundary(viewSpace: WorkSpace, space: RGBSpace): [Point3, Point3, 
 /* ── 主组件 ── */
 export function GamutVolume3D({
   result,
-  strategy,
+  strategy = 0,
+  sliceL,
+  onSliceLChange,
 }: {
   result: GeneratedTheme;
-  strategy?: number;
+  strategy?: MappingStrategy;
+  sliceL: number;
+  onSliceLChange: (l: number) => void;
 }) {
   const t = useT();
   const [model, setModel] = useState<WorkSpace>("oklab");
@@ -81,6 +88,9 @@ export function GamutVolume3D({
     hueRing: false,
   });
   const [rotation] = useState({ yaw: 0.6, pitch: 0.35 });
+  // OrbitControls 接管相机后无法通过 props 复位，故以 key 重挂 Canvas 实现“重置视图”。
+  const [viewNonce, setViewNonce] = useState(0);
+  const viewportRef = useRef<HTMLDivElement>(null);
 
   // Mapping Strategy 标签
   const strategyLabels = [
@@ -89,8 +99,7 @@ export function GamutVolume3D({
     t("gamutVolume.strategyClip"),
   ];
 
-  // ISO-Lightness Slice
-  const [sliceL, setSliceL] = useState(0.65);
+  // ISO-Lightness Slice（由外层视图持有，3D 截面与 2D 剖面共用）
   const [showCrossSection, setShowCrossSection] = useState(true);
 
   // Gamut Probe
@@ -127,14 +136,16 @@ export function GamutVolume3D({
       ],
       colorPoints: colors.map(([key, color]) => {
         const design = colorDesign(color);
-        const mappedOklch = colorOutput(color, space).mapped;
+        // 映射结果按所选策略计算，而非固定使用引擎默认减彩度。
+        const mappedOklch = renderedOklch(design, strategy, space);
+        const mappedCss = createOklchColor(mappedOklch).hex;
         return {
           key,
           color,
           designPos: position(design, model),
           mappedPos: position(mappedOklch, model),
           designColor: renderColor(color),
-          mappedColor: renderColor(color, space),
+          mappedColor: mappedCss,
           sectionDistant: false,
         };
       }),
@@ -154,25 +165,40 @@ export function GamutVolume3D({
       candidatePos: null,
       candidateColor: "transparent",
     };
-  }, [colors, model]);
+  }, [colors, model, strategy]);
 
   const slice = useMemo(() => {
     if (!showCrossSection) return null;
     return { axis: "L" as const, value: sliceL };
   }, [sliceL, showCrossSection]);
 
-  const handleSelect = useCallback((_name: string, color: V2Color) => {
-    const oklch = colorDesign(color);
-    const output = colorOutput(color, "srgb");
-    setProbeColor({
-      l: oklch.l,
-      c: oklch.c,
-      h: oklch.h ?? 0,
-      inGamut: output.inGamut,
-      mappedHex: output.css,
-      deltaE: output.chromaReduction,
+  const handleSelect = useCallback(
+    (_name: string, color: V2Color) => {
+      const oklch = colorDesign(color);
+      const mapped = renderedOklch(oklch, strategy, "srgb");
+      setProbeColor({
+        l: oklch.l,
+        c: oklch.c,
+        h: oklch.h ?? 0,
+        inGamut: colorOutput(color, "srgb").inGamut,
+        mappedHex: createOklchColor(mapped).hex,
+        deltaE: deltaE2000Oklch(oklch, mapped),
+      });
+    },
+    [strategy],
+  );
+
+  const toggleFullscreen = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+    Promise.resolve(el.requestFullscreen()).catch(() => {
+      useUIStore.getState().setToast(t("gamut3d.fullscreenFail"));
     });
-  }, []);
+  }, [t]);
 
   const toggleLayer = (key: keyof typeof layers) => {
     setLayers((l) => ({ ...l, [key]: !l[key] }));
@@ -192,7 +218,9 @@ export function GamutVolume3D({
           <span>{t("gamut3d.outerShell")}<span className="text-secondary font-semibold">{t("gamutVolume.displayP3")}</span></span>
           <span>{t("gamut3d.innerShell")}<span className="text-outline">{t("gamut3d.srgbRec709")}</span></span>
           {strategy !== undefined && (
-            <span className="text-primary font-semibold">{t("gamut3d.strategy")}: {strategyLabels[strategy]}</span>
+            <span className="text-primary font-semibold">
+              {t("gamut3d.strategy")}: {strategyLabels[strategy]}
+            </span>
           )}
         </div>
       </div>
@@ -262,8 +290,9 @@ export function GamutVolume3D({
       </div>
 
       {/* ── 3D Canvas + ISO-Lightness Slice 叠加 ── */}
-      <div className="relative">
+      <div className="relative" ref={viewportRef}>
         <ColorSpace3D
+          key={viewNonce}
           {...webglData}
           model={model}
           layers={{
@@ -301,7 +330,7 @@ export function GamutVolume3D({
             max={1}
             step={0.01}
             value={sliceL}
-            onChange={(e) => setSliceL(Number(e.target.value))}
+            onChange={(e) => onSliceLChange(Number(e.target.value))}
             className="w-full accent-primary h-1.5"
           />
           <div className="flex justify-between font-code-value text-[9px] text-outline mt-1">
@@ -323,10 +352,10 @@ export function GamutVolume3D({
         {/* 视图控制按钮 */}
         <div className="absolute bottom-3 right-3 flex items-center gap-1">
           {[
-            { icon: "⟲", title: t("gamut3d.resetView"), action: () => {} },
+            { icon: "⟲", title: t("gamut3d.resetView"), action: () => setViewNonce((n) => n + 1) },
             { icon: "⊟", title: t("gamut3d.toggleGrid"), action: () => toggleLayer("lightnessGrid") },
-            { icon: "⚙", title: t("gamut3d.settings"), action: () => {} },
-            { icon: "", title: t("gamut3d.fullscreen"), action: () => {} },
+            { icon: "◎", title: t("gamut3d.toggleRing"), action: () => toggleLayer("hueRing") },
+            { icon: "⛶", title: t("gamut3d.fullscreen"), action: toggleFullscreen },
           ].map(({ icon, title, action }) => (
             <button
               key={title}

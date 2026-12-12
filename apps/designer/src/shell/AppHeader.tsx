@@ -24,7 +24,8 @@ interface NavItem {
     | "nav.styleProfile"
     | "nav.designTokens"
     | "nav.componentTestbed"
-    | "nav.exportCenter";
+    | "nav.exportCenter"
+    | "nav.colorLibrary";
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -37,6 +38,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: "/studio/semantic", labelKey: "nav.designTokens" },
   { path: "/studio/testbed", labelKey: "nav.componentTestbed" },
   { path: "/studio/export", labelKey: "nav.exportCenter" },
+  { path: "/studio/library", labelKey: "nav.colorLibrary" },
 ];
 
 export function AppHeader() {
@@ -58,7 +60,7 @@ export function AppHeader() {
             CUS Designer
           </span>
           <span className="px-space-xs py-0.5 rounded bg-surface-container-high text-on-surface-variant font-code-value text-[10px]">
-            v1.4.0
+            {`v${__APP_VERSION__}`}
           </span>
         </div>
 

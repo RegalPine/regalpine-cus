@@ -30,6 +30,12 @@ const cusAlias = (): Record<string, string> => {
 export default defineConfig({
   base: "/cus/",
   root: "apps/designer",
+  // 版本号来自仓库根 package.json，供 StatusBar 等 UI 展示（避免硬编码）。
+  define: {
+    __APP_VERSION__: JSON.stringify(
+      (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version?: string }).version ?? "0.0.0",
+    ),
+  },
   // @ts-ignore — @tailwindcss/vite ships its own Vite plugin types that conflict with vite@7
   plugins: [react(), tailwindcss()],
   resolve: {
