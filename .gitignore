@@ -7,4 +7,5 @@ playwright-report/
 *.tsbuildinfo
 .qoder/
 .playwright-cli/
-tests/
+# tests/ 曾在此被忽略，导致 77 项单测从未入库、CI `pnpm test` 面对 0 个测试文件；
+# MCP 覆盖率回归（AC-11）依赖 tests/mcp 入库，故移除该忽略。
